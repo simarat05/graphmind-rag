@@ -27,6 +27,11 @@ Each JSONL line holds `id`, `url`, `title`, `heading_path`, `text` and
 `source_path`. URLs follow the site's Docusaurus routing and end with the
 anchor of the section the chunk came from.
 
+The first search after ingesting builds the search index and saves it to
+`data/bm25_index.pkl`; later runs load it instead. It is rebuilt
+automatically when the chunk files or `src/retrieval/bm25.py` change, and it
+is safe to delete.
+
 ## Ask questions
 
 Answers come from Claude (`claude-opus-5-5`) and need Claude API credentials:
