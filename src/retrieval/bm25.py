@@ -5,6 +5,13 @@ environment variables and endpoints (`num_retries`, `LITELLM_MASTER_KEY`,
 `/v1/agents`), and BM25 rewards exact matches. Identifiers are indexed both
 whole (`num_retries`) and by part (`num`, `retries`), so a question can match
 either form.
+
+Scores also get a page boost: each chunk adds `page_boost` times the best
+score among the other matching chunks of the same page. A page with several
+matching sections is usually the page about the topic, so it rises above a
+page that mentions the topic once. Measured with src/evaluate.py, 0.5 lifted
+hit@1 from 10/18 to 15/18 on eval/questions.jsonl and from 3/14 to 5/14 on
+eval/heldout.jsonl, with hit@8 unchanged on both.
 """
 
 from __future__ import annotations
@@ -51,9 +58,12 @@ class Hit:
 
 
 class BM25Index:
-    def __init__(self, chunks: list[dict], k1: float = 1.2, b: float = 0.75) -> None:
+    def __init__(self, chunks: list[dict], k1: float = 1.2, b: float = 0.75,
+                 page_boost: float = 0.5) -> None:
         self.chunks = chunks
         self.k1, self.b = k1, b
+        self.page_boost = page_boost
+        self.page_of = [c.get("source_path") or c["url"].split("#")[0] for c in chunks]
         self.doc_tf: list[Counter] = []
         self.doc_len: list[int] = []
         df: Counter = Counter()
@@ -96,8 +106,26 @@ class BM25Index:
                 tf = self.doc_tf[i][t]
                 norm = tf + self.k1 * (1 - self.b + self.b * self.doc_len[i] / self.avg_len)
                 scores[i] = scores.get(i, 0.0) + idf * tf * (self.k1 + 1) / norm
+        if self.page_boost:
+            scores = self._boost_pages(scores)
         best = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)[:k]
         return [Hit(s, self.chunks[i]) for i, s in best]
+
+    def _boost_pages(self, scores: dict[int, float]) -> dict[int, float]:
+        """Add page_boost x the best score of the page's *other* matching chunks."""
+        top_two: dict[str, list[float]] = {}
+        for i, s in scores.items():
+            pair = top_two.setdefault(self.page_of[i], [0.0, 0.0])
+            if s > pair[0]:
+                pair[:] = [s, pair[0]]
+            elif s > pair[1]:
+                pair[1] = s
+        boosted = {}
+        for i, s in scores.items():
+            first, second = top_two[self.page_of[i]]
+            other_best = second if s == first else first
+            boosted[i] = s + self.page_boost * other_best
+        return boosted
 
 
 def main() -> None:
