@@ -33,9 +33,11 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--llm", action="store_true", help="also generate answers with Claude")
     ap.add_argument("-k", type=int, default=rag.TOP_K)
+    ap.add_argument("--file", type=Path, default=EVAL_FILE,
+                    help="question set to score (default: %(default)s)")
     args = ap.parse_args()
 
-    items = [json.loads(l) for l in EVAL_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+    items = [json.loads(l) for l in args.file.read_text(encoding="utf-8").splitlines() if l.strip()]
     index = BM25Index.from_files()
     client = None
     if args.llm:

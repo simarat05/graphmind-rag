@@ -1,0 +1,18 @@
+{"q": "How do I send traces to OpenTelemetry?", "expect": ["docs/observability/opentelemetry_integration.md", "docs/observability/opentelemetry_v2.md"]}
+{"q": "How do I call Azure OpenAI deployments?", "expect": ["docs/providers/azure/azure.md"]}
+{"q": "How do I count the tokens in a request?", "expect": ["docs/count_tokens.md"]}
+{"q": "How do I add a guardrail to the proxy?", "expect": ["docs/proxy/guardrails/quick_start.md"]}
+{"q": "How do I deploy the proxy with Docker?", "expect": ["docs/proxy/deploy.md"]}
+{"q": "How do I set up SSO for the admin UI?", "expect": ["docs/proxy/admin_ui_sso.md"]}
+{"q": "How do I track spend per user and team?", "expect": ["docs/proxy/cost_tracking.md"]}
+{"q": "How do I use prompt caching?", "expect": ["docs/completion/prompt_caching.md"]}
+{"q": "How do I call a model running on Ollama?", "expect": ["docs/providers/ollama.md"]}
+{"q": "How do I create embeddings?", "expect": ["docs/embedding/supported_embedding.md"]}
+{"q": "How do I load balance across several deployments of a model?", "expect": ["docs/proxy/load_balancing.md", "docs/routing.md"]}
+{"q": "How do I call the Responses API?", "expect": ["docs/response_api.md"]}
+{"q": "How do I expose Prometheus metrics?", "expect": ["docs/proxy/prometheus.md"]}
+{"q": "How do I add a model to the proxy without restarting it?", "expect": ["docs/proxy/model_management.md"]}
+{"q": "How do I set max_tokens_per_tenant on a team?", "expect": null, "kind": "fake_param"}
+{"q": "How do I start the proxy with --hot-reload-models?", "expect": null, "kind": "fake_param"}
+{"q": "What does LITELLM_TURBO_CACHE do?", "expect": null, "kind": "fake_param"}
+{"q": "How do I use the x-litellm-shadow-mode header?", "expect": null, "kind": "fake_param"}
