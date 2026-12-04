@@ -59,6 +59,9 @@ project, so code, tests and the README should be clean and easy to explain.
 - Never commit anything under `data/`, any `.env` file, or any API key.
 - Don't push, open pull requests, or change branches unless I ask.
 
+## Git attribution
+- Don't add `Co-Authored-By` or other attribution lines to commit messages.
+
 ## Working style
 - Before changing code, read the files involved and check the current behaviour.
 - For a bug, reproduce it first, then fix it, then test it.
