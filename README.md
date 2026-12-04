@@ -38,6 +38,23 @@ python src/rag.py                       # interactive
 python src/retrieval/bm25.py "redis caching"   # search only, no API call
 ```
 
+### Free local answers with Ollama
+
+With [Ollama](https://ollama.com) running on this machine, answers can come
+from a local model instead of Claude. Nothing leaves the machine: requests go
+only to `http://localhost:11434`.
+
+```powershell
+ollama pull llama3.2:3b                 # once
+$env:LLM_BACKEND = "ollama"
+$env:OLLAMA_MODEL = "llama3.2:3b"       # optional; this is the default
+python src/rag.py "How do I set num_retries on the router?"
+```
+
+The local model gets the same instructions and sources and must return the
+same JSON, and its answers go through the same checks. Small models break the
+citation rules more often, so expect more "I don't know" answers from them.
+
 How a question is handled (`src/rag.py`):
 
 1. `verify.check_question`: exact names in the question (snake_case
@@ -56,13 +73,15 @@ Answers end with a list of the docs URLs they cite.
 ## Evaluate
 
 ```powershell
-python src/evaluate.py          # retrieval and gates only, free
-python src/evaluate.py --llm    # full answers, uses the Claude API
+python src/evaluate.py                              # retrieval and gates only, free
+python src/evaluate.py --file eval/heldout.jsonl    # same, on the held-out set
+python src/evaluate.py --llm                        # full answers, uses LLM_BACKEND
 ```
 
 `eval/questions.jsonl` holds answerable questions (with the source files that
 answer them) and unanswerable ones (made-up parameters and off-topic
-questions).
+questions). `eval/heldout.jsonl` is a second set in plainer wording that is
+never used for tuning, so it shows whether a ranking change generalises.
 
 ## Tests
 
