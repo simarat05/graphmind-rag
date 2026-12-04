@@ -66,3 +66,20 @@ project, so code, tests and the README should be clean and easy to explain.
   I need to check myself.
 - If the request is unclear, or a choice would change the project's design, ask
   before building.
+
+## Explaining the work to me
+I'm learning this project as we build it, so I need to understand every step.
+- After each task, explain in plain language what you did and why. Start with a
+  one-paragraph summary, then go through the changes.
+- For each file you changed, say what the file does and what the change does in
+  one or two sentences.
+- Explain any technical term the first time you use it, for example "BM25",
+  "embedding", "hit@k", "gate" or "commit hash".
+- Say what each test checks, and what a failing test would mean.
+- When you show a command, explain what it does before you run it, and what its
+  output means after it runs.
+- Point out anything I should check myself, and anything you were unsure about.
+- If you made a decision that could have gone another way, say what the other
+  options were and why you chose this one.
+- Keep explanations short and concrete. Use examples from this project's data
+  rather than general theory.
