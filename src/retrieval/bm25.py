@@ -1,0 +1,115 @@
+"""BM25 keyword search over the chunks written by src/ingest/load_docs.py.
+
+Keyword search fits this corpus well: questions name exact parameters,
+environment variables and endpoints (`num_retries`, `LITELLM_MASTER_KEY`,
+`/v1/agents`), and BM25 rewards exact matches. Identifiers are indexed both
+whole (`num_retries`) and by part (`num`, `retries`), so a question can match
+either form.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CHUNK_FILES = [
+    REPO_ROOT / "data" / "chunks.jsonl",
+    REPO_ROOT / "data" / "chunks_release_notes.jsonl",
+]
+
+STOPWORDS = frozenset("""
+a an and are as at be by can do does for from how i if in is it its me my of on or
+so that the their then there these this to use used using via was what when where
+which who why will with you your should could would we our has have into than
+""".split())
+
+# An identifier: letters/digits joined by _ . - / : (e.g. litellm.completion,
+# x-litellm-api-key, gpt-6-luna, /v1/agents). Plain words match it too.
+WORD_RE = re.compile(r"[a-z0-9]+(?:[_.\-/:][a-z0-9]+)*")
+PART_RE = re.compile(r"[a-z0-9]+")
+
+
+def tokenize(text: str) -> list[str]:
+    tokens: list[str] = []
+    for word in WORD_RE.findall(text.lower()):
+        parts = PART_RE.findall(word)
+        if len(parts) > 1:
+            tokens.append(word)  # the whole identifier, for exact matches
+        tokens.extend(p for p in parts if p not in STOPWORDS)
+    return tokens
+
+
+@dataclass
+class Hit:
+    score: float
+    chunk: dict
+
+
+class BM25Index:
+    def __init__(self, chunks: list[dict], k1: float = 1.2, b: float = 0.75) -> None:
+        self.chunks = chunks
+        self.k1, self.b = k1, b
+        self.doc_tf: list[Counter] = []
+        self.doc_len: list[int] = []
+        df: Counter = Counter()
+        for c in chunks:
+            # Headings say what a chunk is about; count them twice.
+            headings = " ".join(c.get("heading_path") or [c.get("title", "")])
+            tf = Counter(tokenize(c["text"]) + tokenize(headings) * 2)
+            self.doc_tf.append(tf)
+            self.doc_len.append(sum(tf.values()))
+            df.update(tf.keys())
+        n = len(chunks)
+        self.avg_len = sum(self.doc_len) / n if n else 0.0
+        self.idf = {t: math.log(1 + (n - f + 0.5) / (f + 0.5)) for t, f in df.items()}
+        self.postings: dict[str, list[int]] = {}
+        for i, tf in enumerate(self.doc_tf):
+            for t in tf:
+                self.postings.setdefault(t, []).append(i)
+
+    @classmethod
+    def from_files(cls, paths: list[Path] | None = None) -> "BM25Index":
+        chunks: list[dict] = []
+        for p in paths or DEFAULT_CHUNK_FILES:
+            if not Path(p).is_file():
+                continue
+            with open(p, encoding="utf-8") as f:
+                chunks.extend(json.loads(line) for line in f if line.strip())
+        if not chunks:
+            raise FileNotFoundError("no chunk files found; run src/ingest/load_docs.py first")
+        return cls(chunks)
+
+    def knows(self, token: str) -> bool:
+        return token in self.idf
+
+    def search(self, query: str, k: int = 8) -> list[Hit]:
+        terms = [t for t in dict.fromkeys(tokenize(query)) if t in self.idf]
+        scores: dict[int, float] = {}
+        for t in terms:
+            idf = self.idf[t]
+            for i in self.postings[t]:
+                tf = self.doc_tf[i][t]
+                norm = tf + self.k1 * (1 - self.b + self.b * self.doc_len[i] / self.avg_len)
+                scores[i] = scores.get(i, 0.0) + idf * tf * (self.k1 + 1) / norm
+        best = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)[:k]
+        return [Hit(s, self.chunks[i]) for i, s in best]
+
+
+def main() -> None:
+    import argparse
+    ap = argparse.ArgumentParser(description="Search the docs chunks with BM25")
+    ap.add_argument("query")
+    ap.add_argument("-k", type=int, default=5)
+    args = ap.parse_args()
+    index = BM25Index.from_files()
+    for h in index.search(args.query, args.k):
+        print(f"{h.score:6.2f}  {h.chunk['url']}\n        {' > '.join(h.chunk['heading_path'])}")
+
+
+if __name__ == "__main__":
+    main()
