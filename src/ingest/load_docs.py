@@ -67,7 +67,7 @@ def split_frontmatter(raw: str, where: str) -> tuple[dict, str]:
     return meta, raw[m.end():]
 
 
-def page_route(rel: Path, meta: dict) -> str:
+def page_route(rel: Path, meta: dict, base: str = ROUTE_BASE) -> str:
     """URL path Docusaurus serves a doc at, e.g. /docs/proxy/caching."""
     parts = rel.with_suffix("").parts
     dirs, stem = list(parts[:-1]), parts[-1]
@@ -80,7 +80,7 @@ def page_route(rel: Path, meta: dict) -> str:
     else:
         route = "/".join(["", *dirs, str(meta.get("id", stem))])
     route = posixpath.normpath("/" + route.strip("/"))
-    return ROUTE_BASE if route == "/" else ROUTE_BASE + route
+    return base if route == "/" else base + route
 
 
 def github_slug(text: str) -> str:
@@ -527,7 +527,7 @@ def is_published(rel: Path) -> bool:
     return not (".test." in rel.name or "__tests__" in rel.parts)
 
 
-def load_docs(docs_dir: Path) -> tuple[list[dict], dict]:
+def load_docs(docs_dir: Path, route_base: str = ROUTE_BASE) -> tuple[list[dict], dict]:
     stats = {"files": 0, "skipped_partial": 0, "skipped_draft": 0, "empty": 0}
     records: list[dict] = []
     roles = load_model_roles(docs_dir)
@@ -551,7 +551,7 @@ def load_docs(docs_dir: Path) -> tuple[list[dict], dict]:
         h1, sections = parse_page(body, where)
         title = h1 or meta.get("title") or meta.get("sidebar_label") or rel.stem
         title = str(title).strip()
-        page_url = SITE_URL + page_route(rel, meta)
+        page_url = SITE_URL + page_route(rel, meta, route_base)
         source = (Path(docs_dir.name) / rel).as_posix()
 
         chunks = chunk_page(sections)
@@ -579,6 +579,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT,
                     help="JSONL file to write (default: %(default)s)")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--route-base", default=ROUTE_BASE,
+                    help="URL prefix the folder is served under, e.g. /release_notes")
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(levelname)s %(message)s")
@@ -586,7 +588,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.docs_dir.is_dir():
         log.error("docs dir not found: %s", args.docs_dir)
         return 1
-    records, stats = load_docs(args.docs_dir)
+    records, stats = load_docs(args.docs_dir, args.route_base)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("w", encoding="utf-8", newline="\n") as f:
         for r in records:

@@ -53,6 +53,7 @@ def test_page_route_rules():
         == "/docs/integrations/observability_integrations"
     assert r(Path("auto_router/index.md"), {}) == "/docs/auto_router"
     assert r(Path("a/b.md"), {"id": "c"}) == "/docs/a/c"
+    assert r(Path("v1.2.0/index.md"), {}, "/release_notes") == "/release_notes/v1.2.0"
 
 
 def test_clean_and_chunk(tmp_path):
