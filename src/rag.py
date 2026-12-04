@@ -3,17 +3,27 @@
     python src/rag.py "How do I set num_retries on the router?"
     python src/rag.py            # interactive
 
-Flow: check_question -> BM25 search -> check_retrieval -> Claude (JSON answer
+Flow: check_question -> BM25 search -> check_retrieval -> model (JSON answer
 with numbered citations) -> check_answer. Any failed gate returns
 "I don't know" with the reason, never a guess.
+
+The model is Claude by default. Set LLM_BACKEND=ollama to use a local model
+through Ollama at http://localhost:11434 instead (OLLAMA_MODEL picks the
+model, default llama3.2:3b). Both get the same instructions and must return
+the same JSON, and both answers go through the same checks.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
+import urllib.error
+import urllib.request
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -21,7 +31,12 @@ from retrieval.bm25 import BM25Index  # noqa: E402
 from verify.grounding import check_answer, check_question, check_retrieval  # noqa: E402
 
 MODEL = "claude-opus-5-5"
+OLLAMA_URL = "http://localhost:11434"  # local only; never a remote endpoint
+OLLAMA_DEFAULT_MODEL = "llama3.2:3b"
 TOP_K = 8
+
+# A generate function takes (question, chunks) and returns the JSON answer dict.
+Generate = Callable[[str, list[dict]], dict]
 IDK = "I don't know. The LiteLLM docs don't cover this."
 
 SYSTEM = """You answer questions about LiteLLM using only the documentation excerpts in the user message.
@@ -96,7 +111,46 @@ def call_claude(client, question: str, chunks: list[dict]) -> dict:
     return json.loads(text)
 
 
-def ask(question: str, index: BM25Index, client=None, k: int = TOP_K) -> Answer:
+def _post_json(url: str, body: dict, timeout: float = 600) -> dict:
+    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def call_ollama(question: str, chunks: list[dict], model: str = OLLAMA_DEFAULT_MODEL,
+                post: Callable[[str, dict], dict] = _post_json) -> dict:
+    """One local Ollama chat call with the same prompt and JSON schema as Claude."""
+    data = post(f"{OLLAMA_URL}/api/chat", {
+        "model": model,
+        "stream": False,
+        "format": ANSWER_SCHEMA,            # Ollama constrains the output to this schema
+        "options": {"temperature": 0},
+        "messages": [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": f"{format_sources(chunks)}\n\nQuestion: {question}"},
+        ],
+    })
+    try:
+        return json.loads(data["message"]["content"])
+    except (KeyError, TypeError, json.JSONDecodeError):
+        return {"status": "unknown", "answer": "", "citations": [],
+                "_reason": "the local model did not return valid JSON"}
+
+
+def make_generate(backend: str | None = None) -> Generate:
+    """The answer function for LLM_BACKEND: "claude" (default) or "ollama"."""
+    backend = (backend or os.environ.get("LLM_BACKEND") or "claude").lower()
+    if backend == "ollama":
+        return partial(call_ollama, model=os.environ.get("OLLAMA_MODEL") or OLLAMA_DEFAULT_MODEL)
+    if backend == "claude":
+        import anthropic
+        return partial(call_claude, anthropic.Anthropic())
+    raise ValueError(f"unknown LLM_BACKEND {backend!r}; use 'claude' or 'ollama'")
+
+
+def ask(question: str, index: BM25Index, client=None, k: int = TOP_K,
+        generate: Generate | None = None) -> Answer:
     verdict = check_question(question, index)
     if not verdict.ok:
         return idk(verdict.reasons)
@@ -107,10 +161,9 @@ def ask(question: str, index: BM25Index, client=None, k: int = TOP_K) -> Answer:
         return idk(verdict.reasons)
 
     chunks = [h.chunk for h in hits]
-    if client is None:
-        import anthropic
-        client = anthropic.Anthropic()
-    reply = call_claude(client, question, chunks)
+    if generate is None:
+        generate = partial(call_claude, client) if client is not None else make_generate()
+    reply = generate(question, chunks)
 
     if reply.get("status") != "answered":
         return idk([reply.get("_reason") or "the retrieved docs don't answer this"])
@@ -123,14 +176,28 @@ def ask(question: str, index: BM25Index, client=None, k: int = TOP_K) -> Answer:
 
 
 def main() -> int:
-    import anthropic
-
     index = BM25Index.from_files()
-    client = anthropic.Anthropic()
+    backend = (os.environ.get("LLM_BACKEND") or "claude").lower()
+    generate = make_generate(backend)
     questions = sys.argv[1:] or iter(lambda: input("\nQuestion (blank to quit): ").strip(), "")
+    if backend == "ollama":
+        for q in questions:
+            try:
+                print(ask(q, index, generate=generate).render())
+            except urllib.error.HTTPError as e:
+                model = os.environ.get("OLLAMA_MODEL") or OLLAMA_DEFAULT_MODEL
+                hint = f" Run `ollama pull {model}`." if e.code == 404 else ""
+                print(f"Ollama returned HTTP {e.code}.{hint}")
+                return 1
+            except urllib.error.URLError:
+                print(f"Ollama is not reachable at {OLLAMA_URL}. Start it with `ollama serve`.")
+                return 1
+        return 0
+
+    import anthropic
     for q in questions:
         try:
-            print(ask(q, index, client).render())
+            print(ask(q, index, generate=generate).render())
         except anthropic.AuthenticationError:
             print("Claude rejected the credentials. Run `ant auth login` or set ANTHROPIC_API_KEY.")
             return 1

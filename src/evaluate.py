@@ -2,6 +2,7 @@
 
     python src/evaluate.py          # retrieval + gates only, free, offline
     python src/evaluate.py --llm    # full answers from Claude (costs API calls)
+    $env:LLM_BACKEND="ollama"; python src/evaluate.py --llm   # local model, free
 
 Answerable questions list the source files that hold the answer ("expect").
 Unanswerable ones have expect = null and must end in "I don't know".
@@ -39,10 +40,7 @@ def main() -> int:
 
     items = [json.loads(l) for l in args.file.read_text(encoding="utf-8").splitlines() if l.strip()]
     index = BM25Index.from_files()
-    client = None
-    if args.llm:
-        import anthropic
-        client = anthropic.Anthropic()
+    generate = rag.make_generate() if args.llm else None  # follows LLM_BACKEND
 
     rows = []
     for it in items:
@@ -53,7 +51,7 @@ def main() -> int:
         gates_ok = check_question(q, index).ok and check_retrieval(q, hits, index).ok
         row = {"q": q, "answerable": expect is not None, "rank": rank, "gates_ok": gates_ok}
         if args.llm:
-            a = rag.ask(q, index, client, args.k)
+            a = rag.ask(q, index, k=args.k, generate=generate)
             row["status"] = a.status
             row["cited_expected"] = bool(expect) and any(s["source_path"] in expect for _, s in a.sources)
             row["reasons"] = a.reasons
