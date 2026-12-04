@@ -1,0 +1,152 @@
+"""Answer LiteLLM questions from the docs, with citations, or say "I don't know".
+
+    python src/rag.py "How do I set num_retries on the router?"
+    python src/rag.py            # interactive
+
+Flow: check_question -> BM25 search -> check_retrieval -> Claude (JSON answer
+with numbered citations) -> check_answer. Any failed gate returns
+"I don't know" with the reason, never a guess.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from retrieval.bm25 import BM25Index  # noqa: E402
+from verify.grounding import check_answer, check_question, check_retrieval  # noqa: E402
+
+MODEL = "claude-opus-5-5"
+TOP_K = 8
+IDK = "I don't know. The LiteLLM docs don't cover this."
+
+SYSTEM = """You answer questions about LiteLLM using only the documentation excerpts in the user message.
+
+- Use only what the sources state. Do not add facts from your own knowledge of LiteLLM or anything else, even when you are sure of them.
+- If the sources do not answer the question, set status to "unknown". If they answer only part of it, answer that part and say plainly what the docs don't cover.
+- A parameter, flag, environment variable, endpoint or setting that the sources don't mention is one you know nothing about. Say the docs don't mention it rather than describing how it might work.
+- After each sentence that uses a source, put its marker, like [2], and list every number you used in citations.
+- Copy names, values and code exactly as the sources write them.
+- Lead with the direct answer. Add a short code or config example only when a source has one."""
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "status": {"type": "string", "enum": ["answered", "unknown"]},
+        "answer": {"type": "string"},
+        "citations": {"type": "array", "items": {"type": "integer"}},
+    },
+    "required": ["status", "answer", "citations"],
+    "additionalProperties": False,
+}
+
+
+@dataclass
+class Answer:
+    status: str                      # "answered" | "unknown"
+    text: str
+    sources: list[dict] = field(default_factory=list)   # cited chunks, in citation order
+    reasons: list[str] = field(default_factory=list)    # why it is "unknown"
+
+    def render(self) -> str:
+        if self.status != "answered":
+            why = "".join(f"\n  - {r}" for r in self.reasons)
+            return self.text + (f"\nWhy:{why}" if why else "")
+        refs = "\n".join(f"[{n}] {s['title']}: {s['url']}" for n, s in self.sources)
+        return f"{self.text}\n\nSources:\n{refs}"
+
+
+def idk(reasons: list[str]) -> Answer:
+    return Answer("unknown", IDK, reasons=reasons)
+
+
+def format_sources(chunks: list[dict]) -> str:
+    parts = []
+    for n, c in enumerate(chunks, 1):
+        section = " > ".join(c["heading_path"])
+        parts.append(f'<source id="{n}" url="{c["url"]}">\nSection: {section}\n\n{c["text"]}\n</source>')
+    return "\n\n".join(parts)
+
+
+def call_claude(client, question: str, chunks: list[dict]) -> dict:
+    """One Messages API call; returns the parsed JSON answer."""
+    response = client.beta.messages.create(
+        model=MODEL,
+        max_tokens=16000,
+        betas=["server-side-fallback-2026-07-01"],
+        fallbacks="default",  # if Claude Opus 5.5 declines, the API reroutes the same request
+        system=SYSTEM,
+        output_config={
+            "effort": "medium",
+            "format": {"type": "json_schema", "schema": ANSWER_SCHEMA},
+        },
+        messages=[{
+            "role": "user",
+            "content": f"{format_sources(chunks)}\n\nQuestion: {question}",
+        }],
+    )
+    if response.stop_reason in ("refusal", "max_tokens"):
+        return {"status": "unknown", "answer": "", "citations": [],
+                "_reason": f"model stopped: {response.stop_reason}"}
+    text = next(b.text for b in response.content if b.type == "text")
+    return json.loads(text)
+
+
+def ask(question: str, index: BM25Index, client=None, k: int = TOP_K) -> Answer:
+    verdict = check_question(question, index)
+    if not verdict.ok:
+        return idk(verdict.reasons)
+
+    hits = index.search(question, k)
+    verdict = check_retrieval(question, hits, index)
+    if not verdict.ok:
+        return idk(verdict.reasons)
+
+    chunks = [h.chunk for h in hits]
+    if client is None:
+        import anthropic
+        client = anthropic.Anthropic()
+    reply = call_claude(client, question, chunks)
+
+    if reply.get("status") != "answered":
+        return idk([reply.get("_reason") or "the retrieved docs don't answer this"])
+    citations = sorted(set(reply.get("citations", [])))
+    verdict = check_answer(reply["answer"], citations, chunks)
+    if not verdict.ok:
+        return idk(["the draft answer failed verification: " + "; ".join(verdict.reasons)])
+    return Answer("answered", reply["answer"].strip(),
+                  sources=[(n, chunks[n - 1]) for n in citations])
+
+
+def main() -> int:
+    import anthropic
+
+    index = BM25Index.from_files()
+    client = anthropic.Anthropic()
+    questions = sys.argv[1:] or iter(lambda: input("\nQuestion (blank to quit): ").strip(), "")
+    for q in questions:
+        try:
+            print(ask(q, index, client).render())
+        except anthropic.AuthenticationError:
+            print("Claude rejected the credentials. Run `ant auth login` or set ANTHROPIC_API_KEY.")
+            return 1
+        except TypeError as e:  # raised by the SDK when no credentials exist at all
+            if "authentication" not in str(e):
+                raise
+            print("No Claude credentials found. Run `ant auth login` or set ANTHROPIC_API_KEY.")
+            return 1
+        except anthropic.RateLimitError:
+            print("Rate limited even after retries. Try again in a minute.")
+        except anthropic.APIStatusError as e:
+            print(f"Claude API error {e.status_code}: {e.message}")
+        except anthropic.APIConnectionError:
+            print("Could not reach the Claude API. Check your network.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
