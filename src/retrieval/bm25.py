@@ -12,22 +12,32 @@ matching sections is usually the page about the topic, so it rises above a
 page that mentions the topic once. Measured with src/evaluate.py, 0.5 lifted
 hit@1 from 10/18 to 15/18 on eval/questions.jsonl and from 3/14 to 5/14 on
 eval/heldout.jsonl, with hit@8 unchanged on both.
+
+from_files() saves the built index to data/bm25_index.pkl and reuses it while
+the chunk files and this module are unchanged (about 0.5 s to load instead of
+about 2 s to build).
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import math
+import pickle
 import re
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CHUNK_FILES = [
     REPO_ROOT / "data" / "chunks.jsonl",
     REPO_ROOT / "data" / "chunks_release_notes.jsonl",
 ]
+CACHE_FILE = REPO_ROOT / "data" / "bm25_index.pkl"
 
 STOPWORDS = frozenset("""
 a an and are as at be by can do does for from how i if in is it its me my of on or
@@ -49,6 +59,13 @@ def tokenize(text: str) -> list[str]:
             tokens.append(word)  # the whole identifier, for exact matches
         tokens.extend(p for p in parts if p not in STOPWORDS)
     return tokens
+
+
+def _cache_key(files: list[Path]) -> tuple:
+    """Changes whenever a chunk file or this module's code changes."""
+    code = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    stats = tuple((str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns) for p in files)
+    return code, stats
 
 
 @dataclass
@@ -83,16 +100,45 @@ class BM25Index:
                 self.postings.setdefault(t, []).append(i)
 
     @classmethod
-    def from_files(cls, paths: list[Path] | None = None) -> "BM25Index":
+    def from_files(cls, paths: list[Path] | None = None,
+                   cache: Path | None = CACHE_FILE) -> "BM25Index":
+        """Build an index from chunk JSONL files, reusing `cache` when it is current.
+
+        Pass cache=None to always build. The cache is only a speed-up: if it
+        is missing, stale or unreadable, the index is built from the files.
+        """
+        files = [Path(p) for p in (paths or DEFAULT_CHUNK_FILES) if Path(p).is_file()]
+        if not files:
+            raise FileNotFoundError("no chunk files found; run src/ingest/load_docs.py first")
+        key = _cache_key(files)
+        if cache is not None and cache.is_file():
+            try:
+                saved_key, state = pickle.loads(cache.read_bytes())
+                if saved_key == key:
+                    # Only plain data is saved, so the cache works whether this
+                    # module runs as a script or is imported by rag.py.
+                    index = cls.__new__(cls)
+                    index.__dict__.update(state)
+                    log.info("loaded search index from %s", cache)
+                    return index
+                log.info("search index cache is stale; rebuilding")
+            except Exception as exc:  # a broken cache must never stop a search
+                log.warning("ignoring unreadable index cache %s (%s)", cache, exc)
+
         chunks: list[dict] = []
-        for p in paths or DEFAULT_CHUNK_FILES:
-            if not Path(p).is_file():
-                continue
+        for p in files:
             with open(p, encoding="utf-8") as f:
                 chunks.extend(json.loads(line) for line in f if line.strip())
-        if not chunks:
-            raise FileNotFoundError("no chunk files found; run src/ingest/load_docs.py first")
-        return cls(chunks)
+        index = cls(chunks)
+        if cache is not None:
+            try:
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                tmp = cache.with_suffix(".tmp")
+                tmp.write_bytes(pickle.dumps((key, index.__dict__), protocol=pickle.HIGHEST_PROTOCOL))
+                tmp.replace(cache)  # never leave a half-written cache behind
+            except OSError as exc:
+                log.warning("could not save index cache %s (%s)", cache, exc)
+        return index
 
     def knows(self, token: str) -> bool:
         return token in self.idf
