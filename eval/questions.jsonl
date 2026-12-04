@@ -1,0 +1,28 @@
+{"q": "How do I set num_retries on the router?", "expect": ["docs/routing.md", "docs/proxy/reliability.md"]}
+{"q": "How do I configure fallbacks on the proxy when a model fails?", "expect": ["docs/proxy/reliability.md"]}
+{"q": "How do I enable Redis caching on the proxy?", "expect": ["docs/proxy/caching_redis.md", "docs/caching/all_caches.md"]}
+{"q": "How do I rotate the LITELLM_MASTER_KEY?", "expect": ["docs/proxy/master_key_rotations.md"]}
+{"q": "How do I set a max_budget on a virtual key?", "expect": ["docs/proxy/key_budgets.md", "docs/proxy/virtual_keys.md"]}
+{"q": "What does drop_params do?", "expect": ["docs/completion/drop_params.md"]}
+{"q": "How do I turn on debug logs with --detailed_debug?", "expect": ["docs/proxy/debugging.md", "docs/proxy/logging.md"]}
+{"q": "How do I send logs to Langfuse with success_callback?", "expect": ["docs/observability/langfuse_integration.md", "docs/proxy/logging.md"]}
+{"q": "How do I set an rpm_limit on a key?", "expect": ["docs/proxy/rate_limits.md"]}
+{"q": "How do I create a virtual key with /key/generate?", "expect": ["docs/proxy/virtual_keys.md"]}
+{"q": "How do I stream responses from completion()?", "expect": ["docs/completion/stream.md"]}
+{"q": "How do I set aws_region_name for Bedrock models?", "expect": ["docs/providers/bedrock.md"]}
+{"q": "How do I pass vertex_project and vertex_location for Vertex AI?", "expect": ["docs/providers/vertex.md"]}
+{"q": "How do I get JSON output with response_format?", "expect": ["docs/completion/json_mode.md"]}
+{"q": "How do I set a budget per model on the proxy?", "expect": ["docs/proxy/per_model_budgets.md"]}
+{"q": "How do I define A2A agents in config.yaml?", "expect": ["docs/a2a.md"]}
+{"q": "Which LiteLLM version reads the agents key in config.yaml correctly?", "expect": ["docs/a2a.md"]}
+{"q": "How do I set a budget for a team?", "expect": ["docs/proxy/team_budgets.md"]}
+{"q": "What does the `retry_jitter_factor` parameter do?", "expect": null, "kind": "fake_param"}
+{"q": "How do I configure semantic_cache_ttl_jitter for Redis semantic caching?", "expect": null, "kind": "fake_param"}
+{"q": "How do I start the proxy with the --turbo-mode flag?", "expect": null, "kind": "fake_param"}
+{"q": "What should I set LITELLM_QUANTUM_KEY to?", "expect": null, "kind": "fake_param"}
+{"q": "How do I call litellm.completion_with_quantum_retries?", "expect": null, "kind": "fake_param"}
+{"q": "What does the x-litellm-priority-boost header do?", "expect": null, "kind": "fake_param"}
+{"q": "How do I set max_budget_per_hour on a key?", "expect": null, "kind": "fake_param"}
+{"q": "Does LiteLLM support deploying to a Nintendo Switch?", "expect": null, "kind": "off_topic"}
+{"q": "Can LiteLLM compile COBOL programs on an IBM mainframe?", "expect": null, "kind": "off_topic"}
+{"q": "What is the boiling point of water at sea level?", "expect": null, "kind": "off_topic"}
