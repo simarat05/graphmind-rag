@@ -27,6 +27,43 @@ Each JSONL line holds `id`, `url`, `title`, `heading_path`, `text` and
 `source_path`. URLs follow the site's Docusaurus routing and end with the
 anchor of the section the chunk came from.
 
+## Ask questions
+
+Answers come from Claude (`claude-opus-5-5`) and need Claude API credentials:
+run `ant auth login`, or set `ANTHROPIC_API_KEY`.
+
+```powershell
+python src/rag.py "How do I set num_retries on the router?"
+python src/rag.py                       # interactive
+python src/retrieval/bm25.py "redis caching"   # search only, no API call
+```
+
+How a question is handled (`src/rag.py`):
+
+1. `verify.check_question`: exact names in the question (snake_case
+   parameters, ENV_VARS, `--flags`, `x-` headers, backticked terms) must occur
+   in the docs. A made-up parameter gets "I don't know" with no model call.
+2. `retrieval.bm25`: keyword search over docs and release-note chunks.
+3. `verify.check_retrieval`: the top chunks must cover the question's rare
+   terms, or the answer is "I don't know".
+4. Claude answers from the numbered chunks only, as JSON with `status`,
+   `answer` and `citations`.
+5. `verify.check_answer`: citations must point at provided chunks, and every
+   name in the answer must occur in the cited chunks. Otherwise "I don't know".
+
+Answers end with a list of the docs URLs they cite.
+
+## Evaluate
+
+```powershell
+python src/evaluate.py          # retrieval and gates only, free
+python src/evaluate.py --llm    # full answers, uses the Claude API
+```
+
+`eval/questions.jsonl` holds answerable questions (with the source files that
+answer them) and unanswerable ones (made-up parameters and off-topic
+questions).
+
 ## Tests
 
 ```powershell
