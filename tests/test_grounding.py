@@ -1,13 +1,10 @@
+from __future__ import annotations
+
+from docs_samples import DOC_CHUNKS
 from retrieval.bm25 import BM25Index
 from verify.grounding import check_answer, check_question, check_retrieval, identifiers
 
-CHUNKS = [
-    {"id": "a#0", "url": "u/a", "title": "Reliability", "heading_path": ["Reliability", "Retries"],
-     "text": "Set `num_retries` on the Router to retry failed calls. Fallbacks switch model groups."},
-    {"id": "b#0", "url": "u/b", "title": "Caching", "heading_path": ["Caching"],
-     "text": "Enable Redis caching with REDIS_HOST and `cache: true`. Start with litellm --config."},
-]
-INDEX = BM25Index(CHUNKS)
+INDEX = BM25Index(DOC_CHUNKS)
 
 
 def test_identifiers_extracts_code_like_names():
@@ -30,9 +27,11 @@ def test_off_topic_question_fails_coverage():
 
 
 def test_answer_must_cite_and_stay_in_sources():
-    ok = check_answer("Set `num_retries` on the Router [1].", [1], CHUNKS)
+    # Source 1 is RETRIES; the answer sentence is copied from it.
+    answer = "`num_retries` is the number of extra attempts after the first one [1]."
+    ok = check_answer(answer, [1], DOC_CHUNKS)
     assert ok.ok, ok.reasons
-    assert not check_answer("Set `num_retries` [1].", [], CHUNKS).ok
-    assert not check_answer("Set `num_retries` [3].", [3], CHUNKS).ok
-    invented = check_answer("Also set `retry_backoff_ms` [1].", [1], CHUNKS)
+    assert not check_answer(answer, [], DOC_CHUNKS).ok           # no citation
+    assert not check_answer(answer.replace("[1]", "[9]"), [9], DOC_CHUNKS).ok  # no source 9
+    invented = check_answer(answer.replace(".", ", and `retry_backoff_ms` sets the delay."), [1], DOC_CHUNKS)
     assert not invented.ok and "retry_backoff_ms" in invented.reasons[0]

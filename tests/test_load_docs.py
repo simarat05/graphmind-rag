@@ -5,28 +5,29 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "ingest"))
 
 import load_docs as ld  # noqa: E402
 
+# Synthetic MDX for parser tests. It uses the docs' MDX syntax but states
+# nothing about LiteLLM; the version number is a placeholder.
 PAGE = """---
-title: Caching
+title: Example page
 ---
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-# Caching <SinceVersion v="1.110.0" />
+# Example page <SinceVersion v="9.9.9" />
 
-Intro paragraph about caching responses. Send <YOUR_API_KEY> in the header.
+Intro paragraph of the example page. Send <YOUR_API_KEY> in the header.
 
 :::info[Heads up]
-Redis is required for this feature to work across multiple proxy instances.
+Admonition body text.
 :::
 
-## Setup {#setup-redis}
+## Setup {#setup-example}
 
 <Tabs>
 <TabItem value="py" label="Python SDK">
 
 ```python
-import litellm
-litellm.cache = litellm.Cache(type="redis")
+print("example code")
 ```
 
 </TabItem>
@@ -57,31 +58,32 @@ def test_page_route_rules():
 
 
 def test_clean_and_chunk(tmp_path):
-    write(tmp_path, "proxy/caching.mdx", PAGE)
-    write(tmp_path, "proxy/_partial.mdx", "# hidden\n\nnot published")
-    write(tmp_path, "proxy/wip.md", "---\ndraft: true\n---\n# WIP\n\ntext")
+    write(tmp_path, "guide/example.mdx", PAGE)
+    write(tmp_path, "guide/_partial.mdx", "# hidden\n\nnot published")
+    write(tmp_path, "guide/wip.md", "---\ndraft: true\n---\n# WIP\n\ntext")
     records, stats = ld.load_docs(tmp_path / "docs")
 
     assert stats["skipped_partial"] == 1 and stats["skipped_draft"] == 1
-    assert {r["source_path"] for r in records} == {"docs/proxy/caching.mdx"}
+    assert {r["source_path"] for r in records} == {"docs/guide/example.mdx"}
     text = "\n".join(r["text"] for r in records)
-    assert "import " not in text.replace("import litellm", "")
+    assert "import " not in text and "@theme" not in text
     assert ":::" not in text and "<Tabs" not in text and "<TabItem" not in text
     assert "<YOUR_API_KEY>" in text          # placeholders survive
     assert "Tab: Python SDK" in text          # tab label kept
     assert "Heads up" in text                 # admonition title kept
-    assert "Redis is required" in text
+    assert "Admonition body text." in text
+    assert 'print("example code")' in text    # code kept
     for r in records:
         assert r["text"].count("```") % 2 == 0
-        assert r["title"] == "Caching (since LiteLLM v1.110.0)"
+        assert r["title"] == "Example page (since LiteLLM v9.9.9)"
     urls = {r["url"] for r in records}
-    base = "https://docs.litellm.ai/docs/proxy/caching"
+    base = "https://docs.litellm.ai/docs/guide/example"
     assert urls == {base}  # sections under 20 words merge into the chunk above
     assert "## Setup\n\nTab: Python SDK" in text
 
-    h1, sections = ld.parse_page(PAGE.split("---\n", 2)[2], "caching.mdx")
-    assert h1 == "Caching (since LiteLLM v1.110.0)"
-    assert [s.anchor for s in sections] == [None, "setup-redis", "setup"]
+    h1, sections = ld.parse_page(PAGE.split("---\n", 2)[2], "example.mdx")
+    assert h1 == "Example page (since LiteLLM v9.9.9)"
+    assert [s.anchor for s in sections] == [None, "setup-example", "setup"]
 
 
 def test_slugger_duplicates():
