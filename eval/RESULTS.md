@@ -82,3 +82,47 @@ MiniLM reads only the first 256 word pieces of a chunk. Measured with its
 tokenizer, the median chunk is 188 word pieces and 5646 of the 16816 chunks
 (34%) are longer than 256, because code and parameter names split into many
 pieces. Those chunks are embedded from their first part only.
+
+## Step 3: hybrid search (BM25 + embeddings, reciprocal rank fusion)
+
+`python src/evaluate.py --retriever hybrid`. Same chunks and embeddings as
+step 2. Each search returns its top `DEPTH` chunks, and RRF (k = 60) merges
+them; the top 8 are scored.
+
+Choosing `DEPTH` on the tuning set only:
+
+| DEPTH | hit@1 | hit@8 | multi-part: every part in top 8 | multi-part: any part in top 8 |
+|---|---|---|---|---|
+| 10 | 11/18 | 15/18 | 3/4 | 4/4 |
+| 20 | 11/18 | 15/18 | 3/4 | 4/4 |
+| 50 | 11/18 | 15/18 | 0/4 | 4/4 |
+| 100 | 11/18 | 15/18 | 0/4 | 3/4 |
+
+10 and 20 tie; 20 was kept because it gives each search more room for the
+same result. Deeper lists let chunks that both searches rank low collect
+points from both and push out a part's best chunk. The held-out set was then
+scored once, at 20, and not used to choose.
+
+| Set | Measure | BM25 | Embeddings | Hybrid |
+|---|---|---|---|---|
+| tuning | hit@1 | **12/18** | 7/18 | 11/18 |
+| | hit@8 | **15/18** | 14/18 | **15/18** |
+| | multi-part: every part in top 8 | 0/4 | 1/4 | **3/4** |
+| | multi-part: any part in top 8 | **4/4** | 3/4 | **4/4** |
+| | false premise: correcting page in top 8 | 3/3 | 3/3 | 3/3 |
+| | unanswerable refused by gates | 10/10 | 10/10 | 10/10 |
+| | answerable wrongly refused | 0/18 | 0/18 | 0/18 |
+| held-out | hit@1 | 5/14 | **6/14** | **6/14** |
+| | hit@8 | 10/14 | **12/14** | **12/14** |
+| | multi-part: every part in top 8 | 0/3 | **1/3** | **1/3** |
+| | multi-part: any part in top 8 | **2/3** | **2/3** | **2/3** |
+| | false premise: correcting page in top 8 | 2/2 | 2/2 | 2/2 |
+| | unanswerable refused by gates | 4/4 | 4/4 | 4/4 |
+| | answerable wrongly refused | 0/14 | 0/14 | 0/14 |
+
+The hybrid matches the better single search on hit@8 on both sets, and finds
+every part of a multi-part question far more often. It ranks the right page
+first once less than BM25 on the tuning set ("What does drop_params do?" and
+"How do I set aws_region_name for Bedrock models?" drop from rank 1 to 2,
+while "How do I configure fallbacks on the proxy when a model fails?" rises
+from 2 to 1). The answer flow (`src/rag.py`) now uses the hybrid search.
