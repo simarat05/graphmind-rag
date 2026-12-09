@@ -120,3 +120,45 @@ def test_non_integer_citations_become_idk_not_a_crash():
         client = FakeClient({"status": "answered", "citations": bad, "answer": GROUNDED})
         a = rag.ask(QUESTION, INDEX, client)
         assert a.status == "unknown" and "whole numbers" in a.reasons[0], bad
+
+
+def test_failed_claim_checker_withholds_the_draft():
+    class Broken:
+        def check(self, answer, citations, chunks):
+            raise RuntimeError("model file missing")
+
+    client = FakeClient({"status": "answered", "citations": [1], "answer": GROUNDED})
+    a = rag.ask(QUESTION, INDEX, client, checker=Broken())
+    assert a.status == "unknown" and a.reasons == [rag.CHECKER_FAILED]
+    assert GROUNDED not in a.render() and "withheld" in a.render()
+
+
+def test_unsupported_or_conflicting_claims_become_idk():
+    from verify.claims import ClaimChecker
+
+    def unsupported(pairs):
+        return [{"entailment": 0.1, "contradiction": 0.1, "neutral": 0.8} for _ in pairs]
+
+    client = FakeClient({"status": "answered", "citations": [1], "answer": GROUNDED})
+    a = rag.ask(QUESTION, INDEX, client, checker=ClaimChecker(unsupported))
+    assert a.status == "unknown" and "not supported" in a.reasons[0]
+    assert a.claims[0]["support"] == 0.1 and GROUNDED not in a.render()
+
+    # Source 1 supports the claim, source 2 contradicts it: the docs disagree.
+    from docs_samples import REDIS
+    retriever = FakeRetriever({QUESTION: [RETRIES, REDIS]})
+
+    def disagree(pairs):
+        return [{"entailment": 0.9, "contradiction": 0.05, "neutral": 0.05} if RETRIES["text"][:30] in p
+                else {"entailment": 0.02, "contradiction": 0.95, "neutral": 0.03} for p, h in pairs]
+
+    answer = GROUNDED.replace("[1]", "[1][2]")
+    client = FakeClient({"status": "answered", "citations": [1, 2], "answer": answer})
+    a = rag.ask(QUESTION, INDEX, client, retriever=retriever, checker=ClaimChecker(disagree))
+    assert a.status == "unknown" and "the docs disagree" in a.reasons[0]
+
+
+def test_checked_claims_come_back_with_the_answer():
+    client = FakeClient({"status": "answered", "citations": [1], "answer": GROUNDED})
+    a = rag.ask(QUESTION, INDEX, client)   # the default checker, a stand-in in tests
+    assert a.status == "answered" and a.claims[0]["sources"] == [1] and a.claims[0]["support"] == 1.0

@@ -7,8 +7,11 @@ Flow: check_question -> split the question into sub-questions (local model;
 fallback: the original question alone) -> hybrid search (BM25 + embeddings)
 for the question and each sub-question, merged into at most 8 chunks ->
 check_retrieval -> model (JSON answer with numbered citations) ->
-check_answer. Any failed gate returns "I don't know" with the reason, never a
-guess. SPLIT_QUESTIONS=off turns splitting off.
+check_answer (citation gate) -> claim checker (an NLI model checks each
+claim against the chunks it cites). Any failed gate returns "I don't know"
+with the reason, never a guess. If the claim checker itself fails, the
+drafted answer is withheld ("fail closed"). SPLIT_QUESTIONS=off turns
+splitting off.
 
 The model is a local one through Ollama at http://localhost:11434 by default
 (OLLAMA_MODEL picks the model, default llama3.2:3b), so a plain run is free
@@ -20,6 +23,7 @@ answers go through the same checks.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import urllib.error
@@ -35,7 +39,10 @@ from retrieval.bm25 import BM25Index  # noqa: E402
 from retrieval.graph import CONTEXT_CHUNKS, RankedLists, build_context  # noqa: E402
 from retrieval.hybrid import SingleSearch  # noqa: E402
 from retrieval.splitter import Split, split_question, splitting_enabled  # noqa: E402
+from verify.claims import ClaimChecker, CrossEncoderNLI  # noqa: E402
 from verify.grounding import check_answer, check_question, check_retrieval  # noqa: E402
+
+log = logging.getLogger(__name__)
 
 MODEL = "claude-opus-5-5"
 DEFAULT_BACKEND = "ollama"  # local and free; LLM_BACKEND=claude opts in to the paid API
@@ -46,6 +53,7 @@ Generate = Callable[[str, list[dict]], dict]
 # A splitter takes the question and returns its sub-questions.
 Splitter = Callable[[str], Split]
 IDK = "I don't know. The LiteLLM docs don't cover this."
+CHECKER_FAILED = "An answer was drafted, but the verification step failed, so it was withheld."
 
 SYSTEM = """You answer questions about LiteLLM using only the documentation excerpts in the user message.
 
@@ -78,6 +86,7 @@ class Answer:
     sub_questions: list[str] = field(default_factory=list)
     split_note: str | None = None    # why the split was not used, if it was broken
     graph: dict | None = None        # question -> sub-questions -> chunks, for the UI
+    claims: list[dict] = field(default_factory=list)    # each checked claim and its support
 
     def render(self) -> str:
         if self.status != "answered":
@@ -156,13 +165,14 @@ def make_generate(backend: str | None = None) -> Generate:
 
 def ask(question: str, index: BM25Index, client=None, k: int = TOP_K,
         generate: Generate | None = None, retriever: RankedLists | None = None,
-        splitter: Splitter | None = None) -> Answer:
+        splitter: Splitter | None = None, checker: ClaimChecker | None = None) -> Answer:
     """Answer from the docs or say "I don't know".
 
     `index` is the BM25 index the gates use for their vocabulary.
     `retriever` finds the chunks; it defaults to BM25 alone, and main()
     passes the hybrid search. `splitter` splits the question; with None the
-    question is not split.
+    question is not split. `checker` checks each claim; it defaults to the
+    NLI claim checker.
     """
     verdict = check_question(question, index)
     if not verdict.ok:
@@ -193,8 +203,30 @@ def ask(question: str, index: BM25Index, client=None, k: int = TOP_K,
         return Answer("unknown", IDK, reasons=["the draft answer failed verification: "
                                                + "; ".join(verdict.reasons)], **trace)
     citations = sorted(set(raw_citations))
+
+    try:
+        report = (checker or default_checker()).check(reply["answer"], citations, chunks)
+    except Exception as exc:  # fail closed: an unchecked draft is never shown
+        log.warning("claim checker failed: %s", exc)
+        return Answer("unknown", IDK, reasons=[CHECKER_FAILED], **trace)
+    claims = [{"claim": r.claim, "sources": r.sources, "support": round(r.support, 3),
+               "supported_by": r.supported_by, "contradicted_by": r.contradicted_by}
+              for r in report.claims]
+    if not report.ok:
+        return Answer("unknown", IDK, reasons=report.reasons, claims=claims, **trace)
     return Answer("answered", reply["answer"].strip(),
-                  sources=[(n, chunks[n - 1]) for n in citations], **trace)
+                  sources=[(n, chunks[n - 1]) for n in citations], claims=claims, **trace)
+
+
+_checker: ClaimChecker | None = None
+
+
+def default_checker() -> ClaimChecker:
+    """The NLI claim checker, created once; the model loads on first use."""
+    global _checker
+    if _checker is None:
+        _checker = ClaimChecker(CrossEncoderNLI())
+    return _checker
 
 
 def make_retriever(index: BM25Index) -> RankedLists:
