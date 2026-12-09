@@ -166,6 +166,23 @@ python src/api.py                      # then open http://127.0.0.1:8000/docs
 `GET /health` returns `{"ok": true}` once the search indexes are loaded. If
 Ollama is not running, `/ask` answers HTTP 503 with a message saying so.
 
+## Web page
+
+`src/app.py` is a Streamlit page on top of the API. Start the API first,
+then the page, in two terminals:
+
+```powershell
+python src/api.py
+streamlit run src/app.py               # opens http://localhost:8501
+```
+
+It shows the answer with clickable `[n]` citations, or "I don't know" with
+the reasons; the sub-questions the question was searched as; the checked
+claims and their support; the graph of question, sub-questions and chunks
+(chunks the answering model saw are filled); and every retrieved chunk,
+with the cited ones marked. Set `GRAPHMIND_API` if the API runs somewhere
+other than `http://127.0.0.1:8000`.
+
 ## Evaluate
 
 ```powershell
