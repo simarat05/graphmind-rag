@@ -1,8 +1,8 @@
 """Score the pipeline on eval/questions.jsonl.
 
     python src/evaluate.py          # retrieval + gates only, free, offline
-    python src/evaluate.py --llm    # full answers from Claude (costs API calls)
-    $env:LLM_BACKEND="ollama"; python src/evaluate.py --llm   # local model, free
+    python src/evaluate.py --llm    # full answers from the local Ollama model, free
+    $env:LLM_BACKEND="claude"; python src/evaluate.py --llm   # Claude (costs API calls)
 
 Answerable questions list the source files that hold the answer ("expect").
 Unanswerable ones have expect = null and must end in "I don't know".
@@ -43,7 +43,7 @@ SEPARATE = ("false_premise", "multi_part")  # scored in their own sections
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--llm", action="store_true", help="also generate answers with Claude")
+    ap.add_argument("--llm", action="store_true", help="also generate answers with the LLM_BACKEND model")
     ap.add_argument("-k", type=int, default=rag.TOP_K)
     ap.add_argument("--file", type=Path, default=EVAL_FILE,
                     help="question set to score (default: %(default)s)")

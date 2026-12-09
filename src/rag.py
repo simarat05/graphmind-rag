@@ -7,10 +7,11 @@ Flow: check_question -> BM25 search -> check_retrieval -> model (JSON answer
 with numbered citations) -> check_answer. Any failed gate returns
 "I don't know" with the reason, never a guess.
 
-The model is Claude by default. Set LLM_BACKEND=ollama to use a local model
-through Ollama at http://localhost:11434 instead (OLLAMA_MODEL picks the
-model, default llama3.2:3b). Both get the same instructions and must return
-the same JSON, and both answers go through the same checks.
+The model is a local one through Ollama at http://localhost:11434 by default
+(OLLAMA_MODEL picks the model, default llama3.2:3b), so a plain run is free
+and nothing leaves the machine. Set LLM_BACKEND=claude to use Claude instead.
+Both get the same instructions and must return the same JSON, and both
+answers go through the same checks.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ from verify.grounding import check_answer, check_question, check_retrieval  # no
 MODEL = "claude-opus-5-5"
 OLLAMA_URL = "http://localhost:11434"  # local only; never a remote endpoint
 OLLAMA_DEFAULT_MODEL = "llama3.2:3b"
+DEFAULT_BACKEND = "ollama"  # local and free; LLM_BACKEND=claude opts in to the paid API
 TOP_K = 8
 
 # A generate function takes (question, chunks) and returns the JSON answer dict.
@@ -139,8 +141,8 @@ def call_ollama(question: str, chunks: list[dict], model: str = OLLAMA_DEFAULT_M
 
 
 def make_generate(backend: str | None = None) -> Generate:
-    """The answer function for LLM_BACKEND: "claude" (default) or "ollama"."""
-    backend = (backend or os.environ.get("LLM_BACKEND") or "claude").lower()
+    """The answer function for LLM_BACKEND: "ollama" (default) or "claude"."""
+    backend = (backend or os.environ.get("LLM_BACKEND") or DEFAULT_BACKEND).lower()
     if backend == "ollama":
         return partial(call_ollama, model=os.environ.get("OLLAMA_MODEL") or OLLAMA_DEFAULT_MODEL)
     if backend == "claude":
@@ -177,7 +179,7 @@ def ask(question: str, index: BM25Index, client=None, k: int = TOP_K,
 
 def main() -> int:
     index = BM25Index.from_files()
-    backend = (os.environ.get("LLM_BACKEND") or "claude").lower()
+    backend = (os.environ.get("LLM_BACKEND") or DEFAULT_BACKEND).lower()
     generate = make_generate(backend)
     questions = sys.argv[1:] or iter(lambda: input("\nQuestion (blank to quit): ").strip(), "")
     if backend == "ollama":

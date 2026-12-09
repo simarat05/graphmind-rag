@@ -61,3 +61,10 @@ def test_make_generate_reads_llm_backend(monkeypatch):
     assert gen.func is rag.call_ollama and gen.keywords["model"] == "some-local-model"
     with pytest.raises(ValueError):
         rag.make_generate("not-a-backend")
+
+
+def test_local_model_is_the_default_backend(monkeypatch):
+    monkeypatch.delenv("LLM_BACKEND", raising=False)
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    gen = rag.make_generate()
+    assert gen.func is rag.call_ollama and gen.keywords["model"] == rag.OLLAMA_DEFAULT_MODEL
