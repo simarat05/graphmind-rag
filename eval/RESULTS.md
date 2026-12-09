@@ -223,3 +223,46 @@ set does not contain. The claim set is small and was built from 7 chunks.
 
 Speed on the build machine (4 CPU cores, no GPU): loading the NLI model about
 4 s; checking a 5-claim answer against 5 chunks about 14 s.
+
+## Step 8: relevance expert (measured, not added)
+
+The PRD adds a relevance expert only if it is shown to catch something the
+other checks miss. It is a cross-encoder (cross-encoder/ms-marco-MiniLM-L-6-v2)
+that reads the question and a chunk together and scores how on-topic the
+chunk is; it does not judge truth. Measured with
+`python src/evaluate.py --retriever hybrid --relevance`: each question's best
+score over the 8 chunks the answering model would get (no splitting).
+
+| Set | Group | Questions | Lowest score | Highest score |
+|---|---|---|---|---|
+| tuning | answerable (incl. multi-part) | 22 | 2.84 | 8.90 |
+| | false premise | 3 | 6.27 | 7.43 |
+| | unanswerable | 10 | -11.06 | 5.90 |
+| held-out | answerable (incl. multi-part) | 17 | 3.47 | 8.49 |
+| | false premise | 2 | 6.54 | 8.04 |
+| | unanswerable | 4 | 1.62 | 5.29 |
+
+Questions the gates let through that a relevance cutoff would refuse:
+
+| Cutoff | Tuning: new catches | Tuning: wrong refusals | Held-out: new catches | Held-out: wrong refusals |
+|---|---|---|---|---|
+| 0 | 0 | 0 | 0 | 0 |
+| 2 | 0 | 0 | 0 | 0 |
+| 3 | 0 | 1 | 0 | 0 |
+| 4 | 0 | 1 | 0 | 1 |
+| 5 | 0 | 2 | 0 | 2 |
+| 6 | 0 | 6 | 0 | 7 |
+
+(Wrong refusals count every question with an expected page, false-premise
+ones included.)
+
+No cutoff catches anything new: every unanswerable question is already
+refused by the question and coverage gates. Off-topic questions do score low
+(-11.06 to -0.37), but the coverage gate already refuses them. Made-up
+parameters score as high as real questions (up to 5.90), because they look
+on-topic, so a cutoff high enough to catch them would also refuse answerable
+questions. False-premise questions are on-topic too (6.27 to 8.04); they are
+the claim checker's job. **Decision: the relevance expert is not added**, so
+claim support stays the only weighted score. Re-run this measurement when the
+question sets grow, or once real drafted answers (`--llm`) show failures the
+gates and the claim checker miss.
