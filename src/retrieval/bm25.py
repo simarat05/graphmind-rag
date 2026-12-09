@@ -11,7 +11,8 @@ score among the other matching chunks of the same page. A page with several
 matching sections is usually the page about the topic, so it rises above a
 page that mentions the topic once. Measured with src/evaluate.py, 0.5 lifted
 hit@1 from 10/18 to 15/18 on eval/questions.jsonl and from 3/14 to 5/14 on
-eval/heldout.jsonl, with hit@8 unchanged on both.
+eval/heldout.jsonl, with hit@8 unchanged on both. Those numbers come from an
+older docs snapshot; eval/RESULTS.md holds the current ones.
 
 from_files() saves the built index to data/bm25_index.pkl and reuses it while
 the chunk files and this module are unchanged (about 0.5 s to load instead of
