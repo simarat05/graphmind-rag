@@ -140,6 +140,32 @@ How a question is handled (`src/rag.py`):
 
 Answers end with a list of the docs URLs they cite.
 
+## HTTP API
+
+`src/api.py` serves the same pipeline over HTTP with FastAPI, on
+`http://127.0.0.1:8000` only (not reachable from other machines).
+
+```powershell
+python src/api.py                      # then open http://127.0.0.1:8000/docs
+```
+
+`POST /ask` takes `{"question": "..."}` and, optionally, `"split": true` or
+`false` to override `SPLIT_QUESTIONS` for that request. It returns:
+
+| Field | What it holds |
+|---|---|
+| `status` | `answered` or `unknown` |
+| `answer` | the answer, or "I don't know" |
+| `citations` | `n`, `title` and `url` of each cited chunk |
+| `reasons` | why the answer is "I don't know"; empty when answered |
+| `chunks` | every chunk the answering model was given, with `cited` marked |
+| `sub_questions`, `split_note` | the split, and why it was not used if it was broken |
+| `claims` | each checked claim, its support and the chunks it was checked against |
+| `graph` | nodes and edges: question -> sub-questions -> chunks |
+
+`GET /health` returns `{"ok": true}` once the search indexes are loaded. If
+Ollama is not running, `/ask` answers HTTP 503 with a message saying so.
+
 ## Evaluate
 
 ```powershell
