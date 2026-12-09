@@ -104,6 +104,7 @@ def split_claims(answer: str) -> list[Claim]:
             cites = [int(n) for n in MARKER_RE.findall(sentence)]
             plain = re.sub(r"\s+", " ", MARKER_RE.sub("", sentence)).strip()
             plain = re.sub(r"\s+([.,;:!?])", r"\1", plain)
+            plain = re.sub(r":[.!?]$", ":", plain)  # "first: [1]." is still a lead-in
             if (len(plain.split()) < 3 or plain.endswith(":") or FILLER_RE.match(plain)
                     or COVERAGE_RE.search(plain) or re.fullmatch(r"`[^`]*`[.]?", plain)):
                 continue

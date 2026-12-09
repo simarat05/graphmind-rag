@@ -166,3 +166,9 @@ def test_support_from_chunks_read_together_is_never_a_conflict():
 
     report = ClaimChecker(nli).check("Retries and Redis caching can both be configured [1][2].", [1, 2], SOURCES)
     assert report.ok and not report.conflict and report.claims[0].contradicted_by == [1]
+
+
+def test_lead_in_followed_by_a_marker_is_not_a_claim():
+    # Bug: "...first: [1]." became "...first:." and was checked as a claim.
+    claims = split_claims(f"They are ranked, highest first: [1]. {RETRY_FACT} [1].")
+    assert [c.text for c in claims] == [RETRY_FACT + "."]
