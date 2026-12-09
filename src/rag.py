@@ -186,12 +186,13 @@ def ask(question: str, index: BM25Index, client=None, k: int = TOP_K,
     if reply.get("status") != "answered":
         return Answer("unknown", IDK, reasons=[reply.get("_reason") or "the retrieved docs don't answer this"],
                       **trace)
-    citations = sorted(set(reply.get("citations", [])))
     # Citations can only point at the chunks the model was given (`chunks`).
-    verdict = check_answer(reply["answer"], citations, chunks)
+    raw_citations = reply.get("citations") or []
+    verdict = check_answer(reply["answer"], raw_citations, chunks)
     if not verdict.ok:
         return Answer("unknown", IDK, reasons=["the draft answer failed verification: "
                                                + "; ".join(verdict.reasons)], **trace)
+    citations = sorted(set(raw_citations))
     return Answer("answered", reply["answer"].strip(),
                   sources=[(n, chunks[n - 1]) for n in citations], **trace)
 

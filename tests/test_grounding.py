@@ -35,3 +35,12 @@ def test_answer_must_cite_and_stay_in_sources():
     assert not check_answer(answer.replace("[1]", "[9]"), [9], DOC_CHUNKS).ok  # no source 9
     invented = check_answer(answer.replace(".", ", and `retry_backoff_ms` sets the delay."), [1], DOC_CHUNKS)
     assert not invented.ok and "retry_backoff_ms" in invented.reasons[0]
+
+
+def test_cited_chunk_must_have_a_docs_url():
+    answer = "`num_retries` is the number of extra attempts after the first one [1]."
+    no_url = [dict(DOC_CHUNKS[0], url="")]
+    elsewhere = [dict(DOC_CHUNKS[0], url="https://example.com/retries")]
+    for sources in (no_url, elsewhere):
+        v = check_answer(answer, [1], sources)
+        assert not v.ok and "not a docs.litellm.ai URL" in v.reasons[0]

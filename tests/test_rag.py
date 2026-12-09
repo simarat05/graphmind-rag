@@ -112,3 +112,11 @@ def test_fake_parameter_is_refused_before_any_split():
     a = rag.ask("What does `retry_jitter_factor` do?", INDEX, FakeClient({}),
                 splitter=lambda question: calls.append(question))
     assert a.status == "unknown" and calls == []
+
+
+def test_non_integer_citations_become_idk_not_a_crash():
+    # Bug: ["1", 1] made sorting raise TypeError instead of refusing.
+    for bad in (["1", 1], ["1"], [1.5], [True], 1, "1"):
+        client = FakeClient({"status": "answered", "citations": bad, "answer": GROUNDED})
+        a = rag.ask(QUESTION, INDEX, client)
+        assert a.status == "unknown" and "whole numbers" in a.reasons[0], bad

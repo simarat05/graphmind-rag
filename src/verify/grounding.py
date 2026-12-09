@@ -8,9 +8,10 @@ Three gates, cheapest first:
    "I don't know" before any model call, so it can't be invented.
 2. check_retrieval: the retrieved chunks must cover most of the question's
    rare terms (weighted by IDF). Off-topic questions fail here.
-3. check_answer: every citation must point at a provided source, every [n]
-   marker must be cited, and every identifier in the answer must occur in the
-   cited sources.
+3. check_answer (the citation gate, plain code): every citation must be a
+   whole number pointing at one of the chunks the answering model was given,
+   each cited chunk must have a docs.litellm.ai URL, every [n] marker must be
+   cited, and every identifier in the answer must occur in the cited chunks.
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ calls request requests model models proxy sdk python yes
 """.split())
 
 MIN_COVERAGE = 0.6
+DOCS_SITE = "https://docs.litellm.ai/"
 
 
 @dataclass
@@ -82,13 +84,24 @@ def check_retrieval(question: str, hits: list[Hit], index: BM25Index,
     return Verdict(True)
 
 
-def check_answer(answer: str, citations: list[int], sources: list[dict]) -> Verdict:
+def check_answer(answer: str, citations: list, sources: list[dict]) -> Verdict:
+    """`sources` must be exactly the chunks the model was given, numbered from 1."""
+    if not isinstance(citations, list):
+        return Verdict(False, [f"citations {citations!r} are not a list of whole numbers"])
+    not_int = [c for c in citations if not isinstance(c, int) or isinstance(c, bool)]
+    if not_int:
+        return Verdict(False, [f"citations {not_int!r} are not whole numbers"])
+    citations = sorted(set(citations))
     reasons: list[str] = []
     if not citations:
         reasons.append("answer cites no source")
     bad = [c for c in citations if not 1 <= c <= len(sources)]
     if bad:
         reasons.append(f"citations {bad} point at no provided source")
+    no_url = [c for c in citations if 1 <= c <= len(sources)
+              and not str(sources[c - 1].get("url", "")).startswith(DOCS_SITE)]
+    if no_url:
+        reasons.append(f"cited sources {no_url} have no docs page: not a docs.litellm.ai URL")
     markers = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
     if markers - set(citations):
         reasons.append(f"markers {sorted(markers - set(citations))} are not in the citation list")
