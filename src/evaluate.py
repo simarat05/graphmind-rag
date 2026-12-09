@@ -3,6 +3,7 @@
     python src/evaluate.py          # retrieval + gates only, free, offline
     python src/evaluate.py --retriever embed   # same, with embedding search
     python src/evaluate.py --retriever hybrid  # same, BM25 + embeddings merged
+    python src/evaluate.py --retriever hybrid --split model   # split questions with Ollama
     python src/evaluate.py --llm    # full answers from the local Ollama model, free
     $env:LLM_BACKEND="claude"; python src/evaluate.py --llm   # Claude (costs API calls)
 
@@ -17,7 +18,12 @@ comparable with earlier runs:
   apart, so read those answers yourself.
 - "multi_part": the question asks two things. "parts" holds one list of
   expected files per part, and a question counts only when every part has
-  an expected page in the top-k.
+  an expected page in the top-k. "subqs" holds a hand-written split, used by
+  --split ideal to show what splitting gives when the split itself is right.
+
+--split off (default) searches the question alone. --split model asks the
+local Ollama model to split every question (free, but needs Ollama running);
+--split ideal uses the hand-written splits and needs no model.
 
 Offline it reports, for answerable questions, how often an expected page is
 in the top-k (hit@k) and how often the gates wrongly refuse; for unanswerable
@@ -53,6 +59,8 @@ def main() -> int:
                     help="which search to score; --llm answers use the same one")
     ap.add_argument("--depth", type=int, default=None,
                     help="hybrid only: results each search returns before merging")
+    ap.add_argument("--split", choices=["off", "ideal", "model"], default="off",
+                    help="split questions into sub-questions before searching")
     args = ap.parse_args()
 
     items = [json.loads(l) for l in args.file.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -66,27 +74,43 @@ def main() -> int:
         retriever = HybridSearch(index, EmbeddingIndex.from_files(), args.depth or DEPTH)
     else:
         retriever = SingleSearch(index)
-    print(f"retriever: {args.retriever}" + (f" (depth {args.depth})" if args.depth else ""))
+    print(f"retriever: {args.retriever}" + (f" (depth {args.depth})" if args.depth else "")
+          + f", split: {args.split}")
+    from retrieval.graph import build_context
+    from retrieval.splitter import Split, split_question
+
+    def split(item: dict) -> Split:
+        if args.split == "model":
+            return split_question(item["q"])
+        if args.split == "ideal":
+            return Split(item["q"], item.get("subqs", []))
+        return Split(item["q"])
+
     generate = rag.make_generate() if args.llm else None  # follows LLM_BACKEND
 
     rows = []
     for it in items:
         q, expect, kind = it["q"], it["expect"], it.get("kind", "")
-        hits = retriever.search(q, args.k)
+        sp = split(it)
+        hits = build_context(q, sp.sub_questions, retriever, args.k).hits
         paths = [h.chunk["source_path"] for h in hits]
         rank = next((i + 1 for i, p in enumerate(paths) if expect and p in expect), None)
         gates_ok = check_question(q, index).ok and check_retrieval(q, hits, index).ok
         row = {"q": q, "kind": kind, "answerable": expect is not None, "rank": rank,
+               "n_sub": len(sp.sub_questions), "split_broken": sp.broken,
                "gates_ok": gates_ok,
                "all_parts": all(any(p in part for p in paths) for part in it.get("parts", []))}
         if args.llm:
-            a = rag.ask(q, index, k=args.k, generate=generate, retriever=retriever)
+            a = rag.ask(q, index, k=args.k, generate=generate, retriever=retriever,
+                        splitter=(lambda _q, _sp=sp: _sp) if args.split != "off" else None)
             row["status"] = a.status
             row["cited_expected"] = bool(expect) and any(s["source_path"] in expect for _, s in a.sources)
             row["reasons"] = a.reasons
         rows.append(row)
         mark = (f"rank {rank}" if rank else "MISS  ") if expect else ("refused" if not gates_ok else "PASSED ")
         extra = f"  -> {row['status']}" if args.llm else ""
+        extra += f"  [{len(sp.sub_questions)} sub-q]" if sp.sub_questions else ""
+        extra += "  [split broken]" if sp.broken else ""
         tag = {"false_premise": "F", "multi_part": "M"}.get(kind, "A" if expect else "U")
         print(f"{tag} {mark:8} gates={'ok' if gates_ok else 'idk'}{extra}  {q}")
 
@@ -105,6 +129,9 @@ def main() -> int:
         print(f"  answered 'I don't know' end to end: {pct(sum(r['status'] == 'unknown' for r in una), len(una))}")
         print(f"Answerable answered: {pct(sum(r['status'] == 'answered' for r in ans), len(ans))}")
         print(f"  citing an expected page: {pct(sum(r['cited_expected'] for r in ans), len(ans))}")
+    if args.split != "off":
+        print(f"Split: {sum(r['n_sub'] > 0 for r in rows)}/{len(rows)} questions split, "
+              f"{sum(r['split_broken'] for r in rows)} broken splits")
     if fp:
         print("False-premise questions:", len(fp))
         print(f"  correcting page in top-{args.k}: {pct(sum(r['rank'] is not None for r in fp), len(fp))}")
