@@ -32,3 +32,16 @@ and 2732 release-note chunks, k = 8.
 
 The page-boost numbers in `src/retrieval/bm25.py` (15/18 hit@1) were
 measured on an older docs snapshot; this table is the reference from now on.
+
+## Step 1: ~160-word chunks (BM25 only)
+
+`TARGET_WORDS` 300 -> 160 and `MAX_WORDS` 450 -> 240 in
+`src/ingest/load_docs.py`. Same docs snapshot. 13428 docs chunks and 3388
+release-note chunks (16816 in all; median 83 words, 90th percentile 166,
+15 chunks over 240 words).
+
+Every number in the step 0 table came out the same on both sets: tuning
+hit@1 12/18, hit@8 15/18; held-out hit@1 5/14, hit@8 10/14; all gates and
+the false-premise and multi-part rows unchanged. BM25 is not hurt by the
+smaller chunks, so they stay. The gain they are for (MiniLM no longer
+cutting off chunk tails) shows up only once embeddings are added in step 2.
