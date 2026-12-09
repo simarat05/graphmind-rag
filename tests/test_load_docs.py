@@ -150,3 +150,16 @@ def test_meta_records_the_docs_commit(tmp_path):
     head = subprocess.run(git[:3] + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     assert ld.main(["--docs-dir", str(docs), "--out", str(out)]) == 0
     assert ld.json.loads(ld.meta_path(out).read_text(encoding="utf-8"))["docs_commit"] == head
+
+
+def test_chunk_ids_are_unique_across_docs_and_release_notes(tmp_path):
+    # Both folders have an index.md; their chunks must not share an id.
+    for folder in ("docs", "release_notes"):
+        p = tmp_path / folder / "index.md"
+        p.parent.mkdir(parents=True)
+        p.write_text("# Home\n\nSome text for the index page of this folder.", encoding="utf-8")
+    docs, _ = ld.load_docs(tmp_path / "docs")
+    notes, _ = ld.load_docs(tmp_path / "release_notes", "/release_notes")
+    ids = [r["id"] for r in docs + notes]
+    assert len(ids) == len(set(ids))
+    assert ids[0] == "docs/index#000" and notes[0]["id"] == "release_notes/index#000"

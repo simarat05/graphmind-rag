@@ -566,7 +566,9 @@ def load_docs(docs_dir: Path, route_base: str = ROUTE_BASE) -> tuple[list[dict],
             stats["empty"] += 1
             log.info("%s: no text after cleaning, skipped", where)
             continue
-        doc_id = rel.with_suffix("").as_posix()
+        # Start ids with the folder name, so docs/index.md and
+        # release_notes/index.md never share an id.
+        doc_id = (Path(docs_dir.name) / rel).with_suffix("").as_posix()
         for n, c in enumerate(chunks):
             records.append({
                 "id": f"{doc_id}#{n:03d}",
