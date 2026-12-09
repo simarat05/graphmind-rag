@@ -76,3 +76,11 @@ def test_changed_chunks_rebuild_from_scratch(tmp_path):
     assert embed.texts_seen == len(DOC_CHUNKS) - 1      # every remaining chunk re-embedded
     ids = [h.chunk["id"] for h in index.search("redis", k=10)]
     assert REDIS["id"] not in ids and index.collection.count() == len(DOC_CHUNKS) - 1
+
+
+def test_duplicate_chunk_ids_are_rejected(tmp_path):
+    import pytest
+    chunks = tmp_path / "chunks.jsonl"
+    write_chunks(chunks, DOC_CHUNKS + [dict(REDIS, text="another chunk with the same id")])
+    with pytest.raises(ValueError, match="duplicate chunk ids"):
+        EmbeddingIndex.from_files([chunks], chroma_dir=tmp_path / "chroma", embed=FakeEmbed())

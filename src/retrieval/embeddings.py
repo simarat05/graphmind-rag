@@ -25,6 +25,7 @@ import hashlib
 import json
 import logging
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -90,6 +91,11 @@ class EmbeddingIndex:
         self.collection = collection
         self.embed = embed
         self.by_id = {c["id"]: c for c in chunks}
+        if len(self.by_id) != len(chunks):
+            # ChromaDB would keep one chunk per id and silently drop the rest.
+            counts = Counter(c["id"] for c in chunks)
+            dupes = sorted(i for i, n in counts.items() if n > 1)
+            raise ValueError(f"duplicate chunk ids {dupes[:5]}; re-run src/ingest/load_docs.py")
 
     @classmethod
     def from_files(cls, paths: list[Path] | None = None, chroma_dir: Path = CHROMA_DIR,
