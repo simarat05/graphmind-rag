@@ -123,3 +123,26 @@ def test_big_code_block_split_keeps_fences():
     for p in pieces:
         assert p.startswith("```python\n") and p.endswith("\n```")
         assert ld.word_count(p) <= ld.MAX_WORDS
+
+
+def test_meta_records_the_docs_commit(tmp_path):
+    import shutil
+    import subprocess
+
+    import pytest
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    docs = tmp_path / "docs"
+    write(tmp_path, "page.md", PAGE)
+    out = tmp_path / "chunks.jsonl"
+    assert ld.main(["--docs-dir", str(docs), "--out", str(out)]) == 0
+    meta = ld.json.loads(ld.meta_path(out).read_text(encoding="utf-8"))
+    assert meta["docs_commit"] is None and meta["chunks"] > 0   # not a git checkout yet
+
+    git = ["git", "-C", str(docs), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(git[:3] + ["init", "-q"], check=True)
+    subprocess.run(git + ["add", "."], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "snapshot"], check=True)
+    head = subprocess.run(git[:3] + ["rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    assert ld.main(["--docs-dir", str(docs), "--out", str(out)]) == 0
+    assert ld.json.loads(ld.meta_path(out).read_text(encoding="utf-8"))["docs_commit"] == head

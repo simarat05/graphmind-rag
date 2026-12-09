@@ -10,6 +10,11 @@ its own opening and closing fence.
 Output: one JSON object per line in --out, with the keys
     id, url, title, heading_path, text, source_path
 
+Next to it, <out stem>.meta.json records the docs snapshot the chunks came
+from: the git commit of the docs clone, the folder, and the chunk count. The
+docs stay frozen at that commit until the owner re-ingests on purpose, and
+each ingest rewrites the chunk file whole, so no stale chunk survives.
+
 URLs follow Docusaurus routing (front matter `slug` and `id`, index pages) and
 end with the heading anchor Docusaurus generates, so a citation lands on the
 section the chunk came from.
@@ -22,7 +27,9 @@ import json
 import logging
 import posixpath
 import re
+import subprocess
 import sys
+from datetime import datetime, timezone
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -572,6 +579,38 @@ def load_docs(docs_dir: Path, route_base: str = ROUTE_BASE) -> tuple[list[dict],
     return records, stats
 
 
+def snapshot_commit(docs_dir: Path) -> str | None:
+    """The git commit the docs clone is at, or None if it is not a git checkout."""
+    try:
+        out = subprocess.run(["git", "-C", str(docs_dir), "rev-parse", "HEAD"],
+                             capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    commit = out.stdout.strip()
+    return commit if out.returncode == 0 and commit else None
+
+
+def meta_path(out: Path) -> Path:
+    """data/chunks.jsonl -> data/chunks.meta.json"""
+    return out.with_name(out.stem + ".meta.json")
+
+
+def write_meta(out: Path, docs_dir: Path, route_base: str, n_chunks: int) -> dict:
+    commit = snapshot_commit(docs_dir)
+    if commit is None:
+        log.warning("%s is not a git checkout; the docs snapshot commit is not recorded", docs_dir)
+    meta = {
+        "docs_commit": commit,
+        "docs_dir": docs_dir.as_posix(),
+        "route_base": route_base,
+        "chunks": n_chunks,
+        "target_words": TARGET_WORDS,
+        "ingested_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    meta_path(out).write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    return meta
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--docs-dir", type=Path, default=DEFAULT_DOCS_DIR,
@@ -593,6 +632,8 @@ def main(argv: list[str] | None = None) -> int:
     with args.out.open("w", encoding="utf-8", newline="\n") as f:
         for r in records:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    meta = write_meta(args.out, args.docs_dir, args.route_base, len(records))
+    print(f"docs snapshot: {meta['docs_commit'] or 'unknown (not a git checkout)'}")
     print(f"pages: {stats['files']}  chunks: {len(records)}  "
           f"skipped partials: {stats['skipped_partial']}  drafts: {stats['skipped_draft']}  "
           f"empty: {stats['empty']}  -> {args.out}")
