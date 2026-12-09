@@ -153,6 +153,8 @@ def main() -> int:
                     help="score the NLI claim checker on a claim set instead")
     ap.add_argument("--relevance", action="store_true",
                     help="also score question-chunk relevance with a cross-encoder")
+    ap.add_argument("--save", type=Path, default=None,
+                    help="write every question's result (with --llm: answer, reasons, claims) as JSONL")
     args = ap.parse_args()
     if args.claims:
         return score_claims(args.claims)
@@ -202,6 +204,9 @@ def main() -> int:
             row["status"] = a.status
             row["cited_expected"] = bool(expect) and any(s["source_path"] in expect for _, s in a.sources)
             row["reasons"] = a.reasons
+            row["answer"] = a.text
+            row["claims"] = a.claims
+            row["sub_questions"] = a.sub_questions
         rows.append(row)
         mark = (f"rank {rank}" if rank else "MISS  ") if expect else ("refused" if not gates_ok else "PASSED ")
         extra = f"  -> {row['status']}" if args.llm else ""
@@ -209,10 +214,23 @@ def main() -> int:
         extra += "  [split broken]" if sp.broken else ""
         tag = {"false_premise": "F", "multi_part": "M"}.get(kind, "A" if expect else "U")
         print(f"{tag} {mark:8} gates={'ok' if gates_ok else 'idk'}{extra}  {q}")
+        if args.llm:
+            supports = [c["support"] for c in row["claims"]]
+            if supports:
+                print(f"           claims: {len(supports)}, lowest support {min(supports):.2f}, "
+                      f"mean {sum(supports) / len(supports):.2f}")
+            for reason in row["reasons"]:
+                print(f"           why: {reason}")
 
     if args.relevance:
         for r, score in zip(rows, relevance_scores([r["q"] for r in rows], final_chunks)):
             r["relevance"] = score
+    if args.save:
+        args.save.parent.mkdir(parents=True, exist_ok=True)
+        with args.save.open("w", encoding="utf-8", newline="\n") as f:
+            for r in rows:
+                f.write(json.dumps(r, ensure_ascii=False) + "\n")
+        print(f"saved {len(rows)} results to {args.save}")
     ans = [r for r in rows if r["answerable"] and r["kind"] not in SEPARATE]
     una = [r for r in rows if not r["answerable"]]
     fp = [r for r in rows if r["kind"] == "false_premise"]
