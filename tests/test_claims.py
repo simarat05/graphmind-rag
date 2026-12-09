@@ -122,3 +122,47 @@ def test_answer_with_nothing_to_check_passes_without_calling_the_model():
 def test_wrong_number_of_scores_raises():
     with pytest.raises(RuntimeError):
         ClaimChecker(lambda pairs: []).check(f"{RETRY_FACT} [1].", [1], SOURCES)
+
+
+def test_a_single_sentence_of_a_chunk_can_support_a_claim():
+    # Entailed only when the premise is exactly the chunk's first sentence,
+    # as if the rest of the chunk distracted the model.
+    first = FALLBACKS["text"]  # one sentence long
+
+    def nli(pairs):
+        return [{"entailment": 0.97 if p == first else 0.03, "contradiction": 0.01, "neutral": 0.02}
+                for p, h in pairs]
+
+    report = ClaimChecker(nli).check("Fallbacks retry with different models if the primary model fails [3].",
+                                     [3], SOURCES)
+    assert report.ok and report.claims[0].support == pytest.approx(0.97)
+
+
+def test_lone_sentence_contradiction_is_not_counted():
+    # The whole chunk supports the claim; a single sentence seems to contradict it.
+    def nli(pairs):
+        return [{"entailment": 0.9, "contradiction": 0.05, "neutral": 0.05} if " > " in p
+                else {"entailment": 0.01, "contradiction": 0.98, "neutral": 0.01} for p, h in pairs]
+
+    report = ClaimChecker(nli).check(f"{RETRY_FACT} [1].", [1], SOURCES)
+    assert report.ok and report.claims[0].contradiction == pytest.approx(0.05)
+
+
+def test_support_from_chunks_read_together_is_never_a_conflict():
+    # Only both chunks together support the claim, and chunk 1 alone seems to
+    # contradict it: one chunk not stating everything is not a disagreement.
+    both = (RETRIES["text"][:40], REDIS["text"][:40])
+
+    def nli(pairs):
+        out = []
+        for p, h in pairs:
+            if all(n in p for n in both):
+                out.append({"entailment": 0.95, "contradiction": 0.02, "neutral": 0.03})
+            elif both[0] in p:
+                out.append({"entailment": 0.02, "contradiction": 0.95, "neutral": 0.03})
+            else:
+                out.append({"entailment": 0.02, "contradiction": 0.02, "neutral": 0.96})
+        return out
+
+    report = ClaimChecker(nli).check("Retries and Redis caching can both be configured [1][2].", [1, 2], SOURCES)
+    assert report.ok and not report.conflict and report.claims[0].contradicted_by == [1]

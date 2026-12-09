@@ -16,19 +16,25 @@ How an answer is checked:
    cites.
 2. Each claim is scored against its cited chunks. The NLI model reads at most
    512 word pieces, so each chunk is read in overlapping windows of
-   WINDOW_WORDS words. When a claim cites several chunks, they are also read
-   joined together, in windows that cross chunk boundaries, so a claim may
-   rest on more than one chunk. A claim's support is its best entailment
-   probability over all windows.
+   WINDOW_WORDS words, and also one sentence at a time (the model often
+   misses a sentence buried in a longer passage). When a claim cites several
+   chunks, they are also read joined together, in windows that cross chunk
+   boundaries, so a claim may rest on more than one chunk. A claim's support
+   is its best entailment probability over all of these. Contradiction is
+   judged on whole windows only: a lone sentence often seems to contradict
+   a claim that the full passage supports.
 3. The answer passes only if every claim's support is at least FLOOR and the
    mean support is at least THRESHOLD. One unsupported sentence fails the
    whole answer.
-4. If one cited chunk supports a claim and another cited chunk contradicts it
-   (contradiction at least CONFLICT), the docs disagree. The checker does not
-   pick a side: the answer fails, with the conflict as the reason.
+4. If one cited chunk on its own supports a claim and another cited chunk
+   contradicts it (contradiction at least CONFLICT), the docs disagree. The
+   checker does not pick a side: the answer fails, with the conflict as the
+   reason. A claim that only the chunks read together support is never a
+   conflict: one chunk alone not stating all of it is not a disagreement.
 
-FLOOR, THRESHOLD and CONFLICT are starting values. They are to be tuned on
-the tuning set, not guessed; see eval/RESULTS.md.
+FLOOR and CONFLICT were chosen with eval/claims.jsonl (see eval/RESULTS.md,
+step 5). THRESHOLD, the mean over an answer's claims, can only be tuned on
+real drafted answers and is still a starting value.
 """
 
 from __future__ import annotations
@@ -41,7 +47,7 @@ from typing import Callable, Sequence
 NLI_MODEL = "cross-encoder/nli-deberta-v3-small"
 FLOOR = 0.5        # every claim needs at least this support
 THRESHOLD = 0.7    # the mean support over all claims needs at least this
-CONFLICT = 0.8     # a cited chunk contradicting a supported claim this strongly is a conflict
+CONFLICT = 0.9     # a cited chunk contradicting a supported claim this strongly is a conflict
 WINDOW_WORDS = 150
 STRIDE_WORDS = 75
 
@@ -115,6 +121,13 @@ def windows(text: str, size: int = WINDOW_WORDS, stride: int = STRIDE_WORDS) -> 
     return [" ".join(words[s:s + size]) for s in starts]
 
 
+def sentences(text: str) -> list[str]:
+    """A chunk's prose sentences, for sentence-level reading. Code is left out."""
+    prose = FENCE_RE.sub("\n", text)
+    parts = re.split(r"(?<=[.!?])\s+|\n+", prose)
+    return [p.strip() for p in parts if len(p.split()) >= 3]
+
+
 def premise_text(chunk: dict) -> str:
     return " > ".join(chunk.get("heading_path") or []) + "\n\n" + chunk["text"]
 
@@ -134,7 +147,8 @@ class ClaimChecker:
 
         # One batch of (premise window, claim) pairs for the whole answer.
         pairs: list[tuple[str, str]] = []
-        owners: list[tuple[int, int]] = []   # (claim index, chunk number or 0 for joined)
+        # (claim index, chunk number or 0 for joined, whole window or single sentence)
+        owners: list[tuple[int, int, bool]] = []
         claim_sources: list[list[int]] = []
         for ci, claim in enumerate(claims):
             sources = [n for n in dict.fromkeys(claim.citations) if n in valid] or valid
@@ -142,12 +156,15 @@ class ClaimChecker:
             for n in sources:
                 for w in windows(premise_text(chunks[n - 1])):
                     pairs.append((w, claim.text))
-                    owners.append((ci, n))
+                    owners.append((ci, n, True))
+                for sent in sentences(chunks[n - 1]["text"]):
+                    pairs.append((sent, claim.text))
+                    owners.append((ci, n, False))
             if len(sources) > 1:
                 joined = "\n\n".join(premise_text(chunks[n - 1]) for n in sources)
                 for w in windows(joined):
                     pairs.append((w, claim.text))
-                    owners.append((ci, 0))
+                    owners.append((ci, 0, True))
         scores = self.nli(pairs)
         if len(scores) != len(pairs):
             raise RuntimeError(f"the NLI model scored {len(scores)} of {len(pairs)} pairs")
@@ -156,11 +173,12 @@ class ClaimChecker:
         for ci, claim in enumerate(claims):
             entail: dict[int, float] = {}
             contra: dict[int, float] = {}
-            for (owner, n), sc in zip(owners, scores):
+            for (owner, n, whole), sc in zip(owners, scores):
                 if owner != ci:
                     continue
                 entail[n] = max(entail.get(n, 0.0), float(sc["entailment"]))
-                contra[n] = max(contra.get(n, 0.0), float(sc["contradiction"]))
+                if whole:
+                    contra[n] = max(contra.get(n, 0.0), float(sc["contradiction"]))
             per_chunk = claim_sources[ci]
             results.append(ClaimResult(
                 claim=claim.text,
@@ -175,9 +193,9 @@ class ClaimChecker:
     def _verdict(self, results: list[ClaimResult]) -> ClaimReport:
         score = sum(r.support for r in results) / len(results)
         conflicts = [r for r in results
-                     if r.support >= self.floor and set(r.contradicted_by) - set(r.supported_by)]
+                     if r.supported_by and set(r.contradicted_by) - set(r.supported_by)]
         if conflicts:
-            reasons = [f"the docs disagree: {_refs(r.supported_by) or 'the cited docs'} support "
+            reasons = [f"the docs disagree: {_refs(r.supported_by)} support "
                        f"\"{r.claim}\" but {_refs(sorted(set(r.contradicted_by) - set(r.supported_by)))} "
                        f"contradict it" for r in conflicts]
             return ClaimReport(False, reasons, results, conflict=True, score=score)
