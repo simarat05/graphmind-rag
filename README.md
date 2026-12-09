@@ -37,6 +37,21 @@ The first search after ingesting builds the search index and saves it to
 automatically when the chunk files or `src/retrieval/bm25.py` change, and it
 is safe to delete.
 
+### Embedding search
+
+`src/retrieval/embeddings.py` searches by meaning rather than by exact words.
+It turns each chunk into an embedding with the free local model
+all-MiniLM-L6-v2 and stores them with ChromaDB in `data/chroma`. The first
+run downloads the model (about 90 MB) and embeds every chunk, which takes a
+few minutes on a CPU; later runs reuse the stored embeddings. When the chunk
+files change, the whole store is deleted and rebuilt, so no old chunk is left
+behind.
+
+```powershell
+python src/retrieval/embeddings.py "redis caching"            # search by meaning
+python src/retrieval/embeddings.py --rebuild "redis caching"  # re-embed everything first
+```
+
 ## Ask questions
 
 Answers come from a local model through [Ollama](https://ollama.com) by
@@ -86,6 +101,7 @@ Answers end with a list of the docs URLs they cite.
 ```powershell
 python src/evaluate.py                              # retrieval and gates only, free
 python src/evaluate.py --file eval/heldout.jsonl    # same, on the held-out set
+python src/evaluate.py --retriever embed             # score embedding search instead of BM25
 python src/evaluate.py --llm                        # full answers, uses LLM_BACKEND (default: local Ollama)
 ```
 
