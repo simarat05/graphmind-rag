@@ -3,7 +3,7 @@
 Reads every published .md/.mdx page under --docs-dir, removes MDX-only syntax
 (imports, admonition markers, JSX wrappers, comments) while keeping code blocks,
 tab labels and version badges, splits each page on its headings, and packs the
-paragraphs of each section into ~300-word chunks. A code fence is never cut in
+paragraphs of each section into ~160-word chunks. A code fence is never cut in
 two: an oversized code block is split at line boundaries and every piece gets
 its own opening and closing fence.
 
@@ -44,8 +44,8 @@ DEFAULT_OUT = REPO_ROOT / "data" / "chunks.jsonl"
 SITE_URL = "https://docs.litellm.ai"
 ROUTE_BASE = "/docs"  # Docusaurus docs plugin default routeBasePath
 
-TARGET_WORDS = 300  # pack units into a chunk until it would pass this
-MAX_WORDS = 450     # no single unit (paragraph, table, code piece) is longer
+TARGET_WORDS = 160  # pack units into a chunk until it would pass this (MiniLM reads ~256 word pieces)
+MAX_WORDS = 240     # no single unit (paragraph, table, code piece) is longer
 MIN_WORDS = 20      # sections shorter than this are merged into a neighbour
 
 

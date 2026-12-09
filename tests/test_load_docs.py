@@ -113,7 +113,11 @@ def test_consecutive_tab_labels_do_not_chain():
         ld.Block("para", "Tab: Okta"), ld.Block("para", table),
         ld.Block("para", "Tab: Entra"), ld.Block("para", table)])
     units = ld.section_units(sec)
-    assert len(units) == 2 and units[1].startswith("Tab: Entra")
+    # Each label sticks to its own table, never to the other label. The
+    # tables may be split into pieces, depending on MAX_WORDS.
+    assert units[0].startswith("Tab: Okta")
+    assert any(u.startswith("Tab: Entra") for u in units)
+    assert not any("Tab: Okta" in u and "Tab: Entra" in u for u in units)
 
 
 def test_big_code_block_split_keeps_fences():
