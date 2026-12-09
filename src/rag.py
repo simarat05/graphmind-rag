@@ -20,7 +20,6 @@ import json
 import os
 import sys
 import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -28,12 +27,11 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from local_model import OLLAMA_DEFAULT_MODEL, OLLAMA_URL, ollama_model, post_json  # noqa: E402
 from retrieval.bm25 import BM25Index, Hit  # noqa: E402
 from verify.grounding import check_answer, check_question, check_retrieval  # noqa: E402
 
 MODEL = "claude-opus-5-5"
-OLLAMA_URL = "http://localhost:11434"  # local only; never a remote endpoint
-OLLAMA_DEFAULT_MODEL = "llama3.2:3b"
 DEFAULT_BACKEND = "ollama"  # local and free; LLM_BACKEND=claude opts in to the paid API
 TOP_K = 8
 
@@ -115,15 +113,8 @@ def call_claude(client, question: str, chunks: list[dict]) -> dict:
     return json.loads(text)
 
 
-def _post_json(url: str, body: dict, timeout: float = 600) -> dict:
-    req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
-                                 headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-
-
 def call_ollama(question: str, chunks: list[dict], model: str = OLLAMA_DEFAULT_MODEL,
-                post: Callable[[str, dict], dict] = _post_json) -> dict:
+                post: Callable[[str, dict], dict] = post_json) -> dict:
     """One local Ollama chat call with the same prompt and JSON schema as Claude."""
     data = post(f"{OLLAMA_URL}/api/chat", {
         "model": model,
@@ -146,7 +137,7 @@ def make_generate(backend: str | None = None) -> Generate:
     """The answer function for LLM_BACKEND: "ollama" (default) or "claude"."""
     backend = (backend or os.environ.get("LLM_BACKEND") or DEFAULT_BACKEND).lower()
     if backend == "ollama":
-        return partial(call_ollama, model=os.environ.get("OLLAMA_MODEL") or OLLAMA_DEFAULT_MODEL)
+        return partial(call_ollama, model=ollama_model())
     if backend == "claude":
         import anthropic
         return partial(call_claude, anthropic.Anthropic())
@@ -203,7 +194,7 @@ def main() -> int:
             try:
                 print(ask(q, index, generate=generate, search=search).render())
             except urllib.error.HTTPError as e:
-                model = os.environ.get("OLLAMA_MODEL") or OLLAMA_DEFAULT_MODEL
+                model = ollama_model()
                 hint = f" Run `ollama pull {model}`." if e.code == 404 else ""
                 print(f"Ollama returned HTTP {e.code}.{hint}")
                 return 1
