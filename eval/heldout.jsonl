@@ -16,3 +16,8 @@
 {"q": "How do I start the proxy with --hot-reload-models?", "expect": null, "kind": "fake_param"}
 {"q": "What does LITELLM_TURBO_CACHE do?", "expect": null, "kind": "fake_param"}
 {"q": "How do I use the x-litellm-shadow-mode header?", "expect": null, "kind": "fake_param"}
+{"q": "Does setting REDIS_SOCKET_TIMEOUT change how long the proxy cache waits for Redis?", "expect": ["docs/proxy/caching_redis.md"], "kind": "false_premise"}
+{"q": "Since num_retries and max_retries are the same setting, which one should I use?", "expect": ["docs/routing.md"], "kind": "false_premise"}
+{"q": "How do I deploy the proxy with Docker and expose Prometheus metrics?", "expect": ["docs/proxy/deploy.md", "docs/proxy/prometheus.md"], "kind": "multi_part", "parts": [["docs/proxy/deploy.md"], ["docs/proxy/prometheus.md"]]}
+{"q": "How do I call Azure OpenAI deployments and create embeddings?", "expect": ["docs/providers/azure/azure.md", "docs/embedding/supported_embedding.md"], "kind": "multi_part", "parts": [["docs/providers/azure/azure.md"], ["docs/embedding/supported_embedding.md"]]}
+{"q": "How do I set up SSO for the admin UI and track spend per user and team?", "expect": ["docs/proxy/admin_ui_sso.md", "docs/proxy/cost_tracking.md"], "kind": "multi_part", "parts": [["docs/proxy/admin_ui_sso.md"], ["docs/proxy/cost_tracking.md"]]}

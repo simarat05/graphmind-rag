@@ -26,3 +26,10 @@
 {"q": "Does LiteLLM support deploying to a Nintendo Switch?", "expect": null, "kind": "off_topic"}
 {"q": "Can LiteLLM compile COBOL programs on an IBM mainframe?", "expect": null, "kind": "off_topic"}
 {"q": "What is the boiling point of water at sea level?", "expect": null, "kind": "off_topic"}
+{"q": "Why does LiteLLM silently drop unsupported params by default?", "expect": ["docs/completion/drop_params.md"], "kind": "false_premise"}
+{"q": "How do I turn off the Redis cache timeout by setting socket_timeout to null?", "expect": ["docs/proxy/caching_redis.md"], "kind": "false_premise"}
+{"q": "How do I configure the wait queue for requests when every max_parallel_requests slot is in use?", "expect": ["docs/routing.md"], "kind": "false_premise"}
+{"q": "How do I enable Redis caching on the proxy, and how do I set a max_budget on a virtual key?", "expect": ["docs/proxy/caching_redis.md", "docs/caching/all_caches.md", "docs/proxy/virtual_keys.md"], "kind": "multi_part", "parts": [["docs/proxy/caching_redis.md", "docs/caching/all_caches.md"], ["docs/proxy/virtual_keys.md"]]}
+{"q": "How do I stream responses from completion() and get JSON output with response_format?", "expect": ["docs/completion/stream.md", "docs/completion/json_mode.md"], "kind": "multi_part", "parts": [["docs/completion/stream.md"], ["docs/completion/json_mode.md"]]}
+{"q": "How do I configure fallbacks on the proxy, and how do I set num_retries on the router?", "expect": ["docs/proxy/reliability.md", "docs/routing.md"], "kind": "multi_part", "parts": [["docs/proxy/reliability.md"], ["docs/routing.md", "docs/proxy/reliability.md"]]}
+{"q": "How do I set a budget for a team and rotate the LITELLM_MASTER_KEY?", "expect": ["docs/proxy/team_budgets.md", "docs/proxy/master_key_rotations.md"], "kind": "multi_part", "parts": [["docs/proxy/team_budgets.md"], ["docs/proxy/master_key_rotations.md"]]}
