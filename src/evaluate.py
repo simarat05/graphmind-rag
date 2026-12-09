@@ -2,6 +2,7 @@
 
     python src/evaluate.py          # retrieval + gates only, free, offline
     python src/evaluate.py --retriever embed   # same, with embedding search
+    python src/evaluate.py --retriever hybrid  # same, BM25 + embeddings merged
     python src/evaluate.py --llm    # full answers from the local Ollama model, free
     $env:LLM_BACKEND="claude"; python src/evaluate.py --llm   # Claude (costs API calls)
 
@@ -48,8 +49,10 @@ def main() -> int:
     ap.add_argument("-k", type=int, default=rag.TOP_K)
     ap.add_argument("--file", type=Path, default=EVAL_FILE,
                     help="question set to score (default: %(default)s)")
-    ap.add_argument("--retriever", choices=["bm25", "embed"], default="bm25",
+    ap.add_argument("--retriever", choices=["bm25", "embed", "hybrid"], default="bm25",
                     help="which search to score (--llm answers still use bm25)")
+    ap.add_argument("--depth", type=int, default=None,
+                    help="hybrid only: results each search returns before merging")
     args = ap.parse_args()
 
     items = [json.loads(l) for l in args.file.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -57,9 +60,13 @@ def main() -> int:
     if args.retriever == "embed":
         from retrieval.embeddings import EmbeddingIndex
         search = EmbeddingIndex.from_files().search
+    elif args.retriever == "hybrid":
+        from retrieval.embeddings import EmbeddingIndex
+        from retrieval.hybrid import DEPTH, HybridSearch
+        search = HybridSearch(index, EmbeddingIndex.from_files(), args.depth or DEPTH).search
     else:
         search = index.search
-    print(f"retriever: {args.retriever}")
+    print(f"retriever: {args.retriever}" + (f" (depth {args.depth})" if args.depth else ""))
     generate = rag.make_generate() if args.llm else None  # follows LLM_BACKEND
 
     rows = []
