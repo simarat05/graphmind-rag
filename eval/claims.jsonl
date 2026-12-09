@@ -1,0 +1,24 @@
+{"claim": "By default, LiteLLM raises an exception when a parameter is sent to a model that does not support it.", "chunks": ["docs/completion/drop_params#000"], "label": "supported"}
+{"claim": "With drop_params=True, LiteLLM drops the unsupported parameter instead of raising an exception.", "chunks": ["docs/completion/drop_params#000"], "label": "supported"}
+{"claim": "Passing stream=True to the completion function streams the model response back.", "chunks": ["docs/completion/stream#000"], "label": "supported"}
+{"claim": "Redis is the default cache, and it is the only cache shared across workers and replicas.", "chunks": ["docs/proxy/caching_redis#000"], "label": "supported"}
+{"claim": "The proxy cache client's socket_timeout defaults to 5.0 seconds.", "chunks": ["docs/proxy/caching_redis#016"], "label": "supported"}
+{"claim": "The proxy cache client's timeout is set with cache_params.socket_timeout.", "chunks": ["docs/proxy/caching_redis#016"], "label": "supported"}
+{"claim": "When every slot of a deployment is in use, a new request fails right away with a 429.", "chunks": ["docs/routing#047"], "label": "supported"}
+{"claim": "The proxy has no wait queue for requests that find every slot in use.", "chunks": ["docs/routing#047"], "label": "supported"}
+{"claim": "The x-litellm-num-retries request header has the highest priority for num_retries.", "chunks": ["docs/routing#059"], "label": "supported"}
+{"claim": "num_retries is LiteLLM's own retry loop, while max_retries is the provider SDK's internal retry count.", "chunks": ["docs/routing#060"], "label": "supported"}
+{"claim": "For calls through the router, the provider client is pinned to max_retries: 0.", "chunks": ["docs/routing#060"], "label": "supported"}
+{"claim": "A caller can set num_retries to 0 in one request to disable retries, and a max_retries in the request body has no effect on a proxy request.", "chunks": ["docs/routing#059", "docs/routing#060"], "label": "supported"}
+{"claim": "drop_params was added in version 1.20.", "chunks": ["docs/completion/drop_params#000"], "label": "unsupported"}
+{"claim": "Streaming responses are cached in Redis for one hour.", "chunks": ["docs/completion/stream#000"], "label": "unsupported"}
+{"claim": "Redis caching requires a paid enterprise license.", "chunks": ["docs/proxy/caching_redis#000"], "label": "unsupported"}
+{"claim": "The 429 response includes a Retry-After header of 30 seconds.", "chunks": ["docs/routing#047"], "label": "unsupported"}
+{"claim": "num_retries can also be set with the LITELLM_NUM_RETRIES environment variable.", "chunks": ["docs/routing#059"], "label": "unsupported"}
+{"claim": "socket_timeout also controls how long cached responses are kept.", "chunks": ["docs/proxy/caching_redis#016"], "label": "unsupported"}
+{"claim": "By default, LiteLLM silently drops parameters that a model does not support.", "chunks": ["docs/completion/drop_params#000"], "label": "contradicted"}
+{"claim": "Redis is not shared across workers, so each worker has its own cache.", "chunks": ["docs/proxy/caching_redis#000"], "label": "contradicted"}
+{"claim": "The proxy cache client's socket_timeout defaults to 30 seconds.", "chunks": ["docs/proxy/caching_redis#016"], "label": "contradicted"}
+{"claim": "Requests that find every slot in use wait in a queue until a slot frees up.", "chunks": ["docs/routing#047"], "label": "contradicted"}
+{"claim": "num_retries in litellm_settings overrides the num_retries in the request body.", "chunks": ["docs/routing#059"], "label": "contradicted"}
+{"claim": "num_retries and max_retries are the same setting.", "chunks": ["docs/routing#060"], "label": "contradicted"}
