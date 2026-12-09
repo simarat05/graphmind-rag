@@ -5,6 +5,7 @@
     python src/evaluate.py --retriever hybrid  # same, BM25 + embeddings merged
     python src/evaluate.py --retriever hybrid --split model   # split questions with Ollama
     python src/evaluate.py --claims eval/claims.jsonl   # score the NLI claim checker, free
+    python src/evaluate.py --retriever hybrid --relevance   # would a relevance check help?
     python src/evaluate.py --llm    # full answers from the local Ollama model, free
     $env:LLM_BACKEND="claude"; python src/evaluate.py --llm   # Claude (costs API calls)
 
@@ -71,6 +72,7 @@ def score_claims(path: Path) -> int:
                     by_id[c["id"]] = c
     checker = ClaimChecker(CrossEncoderNLI())
     rows = []
+    final_chunks: list[list[dict]] = []
     for it in items:
         chunks = [by_id[cid] for cid in it["chunks"]]
         marks = "".join(f"[{n}]" for n in range(1, len(chunks) + 1))
@@ -97,6 +99,44 @@ def score_claims(path: Path) -> int:
     return 0
 
 
+RELEVANCE_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+
+
+def relevance_scores(questions: list[str], chunk_lists: list[list[dict]]) -> list[float | None]:
+    """The best question-to-chunk relevance of each question's chunks (higher is
+    closer). A cross-encoder reads question and chunk together; it scores how on
+    topic a chunk is, not whether anything in it is true."""
+    from sentence_transformers import CrossEncoder
+    model = CrossEncoder(RELEVANCE_MODEL, device="cpu")
+    out: list[float | None] = []
+    for q, chunks in zip(questions, chunk_lists):
+        pairs = [(q, " > ".join(c.get("heading_path") or []) + "\n" + c["text"]) for c in chunks]
+        out.append(float(max(model.predict(pairs, activation_fn=None))) if pairs else None)
+    return out
+
+
+def report_relevance(rows: list[dict]) -> None:
+    """PRD step 8: a relevance check is worth adding only if it would refuse a
+    question the gates let through that should be refused, without refusing
+    answerable ones. Prints both counts for a range of cutoffs."""
+    scored = [r for r in rows if r["relevance"] is not None]
+    groups = {"answerable": [r for r in scored if r["answerable"] and r["kind"] not in ("false_premise",)],
+              "false premise": [r for r in scored if r["kind"] == "false_premise"],
+              "unanswerable": [r for r in scored if not r["answerable"]]}
+    print(f"\nRelevance ({RELEVANCE_MODEL}, best score over the final chunks):")
+    for name, rs in groups.items():
+        if rs:
+            vals = [r["relevance"] for r in rs]
+            print(f"  {name:14} {len(rs):3}  min {min(vals):7.2f}  max {max(vals):7.2f}")
+    passed = [r for r in scored if r["gates_ok"]]
+    print("Questions the gates let through, that a relevance cutoff would refuse:")
+    print("  cutoff  unanswerable (a new catch)  answerable (a wrong refusal)")
+    for cut in (-2, 0, 2, 3, 4, 5, 6):
+        new = sum(not r["answerable"] and r["relevance"] < cut for r in passed)
+        wrong = sum(r["answerable"] and r["relevance"] < cut for r in passed)
+        print(f"  {cut:6}  {new:26}  {wrong:28}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--llm", action="store_true", help="also generate answers with the LLM_BACKEND model")
@@ -111,6 +151,8 @@ def main() -> int:
                     help="split questions into sub-questions before searching")
     ap.add_argument("--claims", type=Path, default=None,
                     help="score the NLI claim checker on a claim set instead")
+    ap.add_argument("--relevance", action="store_true",
+                    help="also score question-chunk relevance with a cross-encoder")
     args = ap.parse_args()
     if args.claims:
         return score_claims(args.claims)
@@ -141,10 +183,12 @@ def main() -> int:
     generate = rag.make_generate() if args.llm else None  # follows LLM_BACKEND
 
     rows = []
+    final_chunks: list[list[dict]] = []
     for it in items:
         q, expect, kind = it["q"], it["expect"], it.get("kind", "")
         sp = split(it)
         hits = build_context(q, sp.sub_questions, retriever, args.k).hits
+        final_chunks.append([h.chunk for h in hits])
         paths = [h.chunk["source_path"] for h in hits]
         rank = next((i + 1 for i, p in enumerate(paths) if expect and p in expect), None)
         gates_ok = check_question(q, index).ok and check_retrieval(q, hits, index).ok
@@ -166,6 +210,9 @@ def main() -> int:
         tag = {"false_premise": "F", "multi_part": "M"}.get(kind, "A" if expect else "U")
         print(f"{tag} {mark:8} gates={'ok' if gates_ok else 'idk'}{extra}  {q}")
 
+    if args.relevance:
+        for r, score in zip(rows, relevance_scores([r["q"] for r in rows], final_chunks)):
+            r["relevance"] = score
     ans = [r for r in rows if r["answerable"] and r["kind"] not in SEPARATE]
     una = [r for r in rows if not r["answerable"]]
     fp = [r for r in rows if r["kind"] == "false_premise"]
@@ -184,6 +231,8 @@ def main() -> int:
     if args.split != "off":
         print(f"Split: {sum(r['n_sub'] > 0 for r in rows)}/{len(rows)} questions split, "
               f"{sum(r['split_broken'] for r in rows)} broken splits")
+    if args.relevance:
+        report_relevance(rows)
     if fp:
         print("False-premise questions:", len(fp))
         print(f"  correcting page in top-{args.k}: {pct(sum(r['rank'] is not None for r in fp), len(fp))}")
