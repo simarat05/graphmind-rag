@@ -29,7 +29,7 @@ if __package__ in (None, ""):  # run as a script: make `retrieval` importable
 from retrieval.bm25 import BM25Index, Hit  # noqa: E402
 
 RRF_K = 60
-DEPTH = 50  # results each search returns before merging; measured in eval/RESULTS.md
+DEPTH = 20  # results each search returns before merging; chosen on the tuning set (eval/RESULTS.md)
 
 
 class Searcher(Protocol):
