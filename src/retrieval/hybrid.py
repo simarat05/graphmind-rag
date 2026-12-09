@@ -74,6 +74,19 @@ class HybridSearch:
         return rrf(self.ranked_lists(query), k)
 
 
+@dataclass
+class SingleSearch:
+    """One search behind the same interface as HybridSearch (BM25 or embeddings alone)."""
+    searcher: Searcher
+    depth: int = DEPTH
+
+    def ranked_lists(self, query: str) -> list[list[Hit]]:
+        return [self.searcher.search(query, self.depth)]
+
+    def search(self, query: str, k: int = 8) -> list[Hit]:
+        return self.searcher.search(query, k)
+
+
 def main() -> None:
     import argparse
     import logging
