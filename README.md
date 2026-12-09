@@ -127,8 +127,16 @@ How a question is handled (`src/rag.py`):
    terms, or the answer is "I don't know".
 5. The model answers from the numbered chunks only, as JSON with `status`,
    `answer` and `citations`.
-6. `verify.check_answer`: citations must point at provided chunks, and every
-   name in the answer must occur in the cited chunks. Otherwise "I don't know".
+6. `verify.check_answer` (the citation gate): citations must be whole numbers
+   pointing at the chunks the model was given, each with a docs.litellm.ai
+   URL, and every name in the answer must occur in the cited chunks.
+   Otherwise "I don't know".
+7. `verify.claims`: the answer is split into claims, and an NLI model
+   (cross-encoder/nli-deberta-v3-small, on the CPU) checks each claim
+   against the chunks it cites. One unsupported claim fails the whole
+   answer. If the cited docs disagree, the answer is "I don't know" with the
+   conflict as the reason. If the checker itself fails, the drafted answer
+   is withheld and the reply says so.
 
 Answers end with a list of the docs URLs they cite.
 
@@ -141,6 +149,7 @@ python src/evaluate.py --retriever embed             # score embedding search in
 python src/evaluate.py --retriever hybrid            # score the merged search
 python src/evaluate.py --retriever hybrid --split model   # with the local model's splits
 python src/evaluate.py --retriever hybrid --split ideal   # with hand-written splits
+python src/evaluate.py --claims eval/claims.jsonl   # score the NLI claim checker
 python src/evaluate.py --llm                        # full answers, uses LLM_BACKEND (default: local Ollama)
 ```
 
