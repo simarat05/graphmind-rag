@@ -65,6 +65,25 @@ is worded plainly, and the merge keeps the strengths of both (measured in
 python src/retrieval/hybrid.py "redis caching"
 ```
 
+### Question splitting and the graph
+
+A question that asks two things ("How do I deploy the proxy with Docker and
+expose Prometheus metrics?") is split by the local model into sub-questions
+(`src/retrieval/splitter.py`). The original question and each sub-question
+are searched; the answering model still gets at most 8 chunks in total, and
+each sub-question is guaranteed its best chunk (`src/retrieval/graph.py`). If
+the split is broken (the call fails or times out, the JSON is wrong, the list
+is empty or longer than 4, or a sub-question is empty), the original
+question is searched alone, so a bad split never breaks an answer.
+
+Every answer carries a graph of the question, its sub-questions and the
+chunks each one found, with the chunks the model saw marked, for the UI.
+
+```powershell
+python src/retrieval/splitter.py "How do I deploy the proxy with Docker and expose Prometheus metrics?"
+$env:SPLIT_QUESTIONS = "off"            # turn splitting off
+```
+
 ## Ask questions
 
 Answers come from a local model through [Ollama](https://ollama.com) by
@@ -99,13 +118,16 @@ How a question is handled (`src/rag.py`):
 1. `verify.check_question`: exact names in the question (snake_case
    parameters, ENV_VARS, `--flags`, `x-` headers, backticked terms) must occur
    in the docs. A made-up parameter gets "I don't know" with no model call.
-2. `retrieval.hybrid`: BM25 keyword search and embedding search over docs
-   and release-note chunks, merged into one ranking.
-3. `verify.check_retrieval`: the top chunks must cover the question's rare
+2. `retrieval.splitter`: the local model splits the question into
+   sub-questions (fallback: the original question alone).
+3. `retrieval.hybrid` and `retrieval.graph`: BM25 keyword search and
+   embedding search for the question and each sub-question, merged into at
+   most 8 chunks.
+4. `verify.check_retrieval`: the top chunks must cover the question's rare
    terms, or the answer is "I don't know".
-4. The model answers from the numbered chunks only, as JSON with `status`,
+5. The model answers from the numbered chunks only, as JSON with `status`,
    `answer` and `citations`.
-5. `verify.check_answer`: citations must point at provided chunks, and every
+6. `verify.check_answer`: citations must point at provided chunks, and every
    name in the answer must occur in the cited chunks. Otherwise "I don't know".
 
 Answers end with a list of the docs URLs they cite.
@@ -117,6 +139,8 @@ python src/evaluate.py                              # retrieval and gates only, 
 python src/evaluate.py --file eval/heldout.jsonl    # same, on the held-out set
 python src/evaluate.py --retriever embed             # score embedding search instead of BM25
 python src/evaluate.py --retriever hybrid            # score the merged search
+python src/evaluate.py --retriever hybrid --split model   # with the local model's splits
+python src/evaluate.py --retriever hybrid --split ideal   # with hand-written splits
 python src/evaluate.py --llm                        # full answers, uses LLM_BACKEND (default: local Ollama)
 ```
 
