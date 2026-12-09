@@ -126,3 +126,51 @@ first once less than BM25 on the tuning set ("What does drop_params do?" and
 "How do I set aws_region_name for Bedrock models?" drop from rank 1 to 2,
 while "How do I configure fallbacks on the proxy when a model fails?" rises
 from 2 to 1). The answer flow (`src/rag.py`) now uses the hybrid search.
+
+## Step 4: question splitting (hybrid search, 8-chunk budget)
+
+`python src/evaluate.py --retriever hybrid --split off|ideal|model`. The
+original question and each sub-question get their own search; all lists are
+merged by RRF; each sub-question is guaranteed its own top chunk and the rest
+of the 8 slots go to the best overall chunks. With no sub-questions this is
+exactly step 3 (the `off` numbers below match it).
+
+The local model could not be run on the build machine (Ollama is not
+installed there), so two kinds of split were measured:
+
+- `ideal`: the hand-written splits in the eval files (`subqs`, multi-part
+  questions only). This shows what splitting gives when the split is right.
+- `model` with no Ollama running: every split call failed and the pipeline
+  fell back to the original question, giving exactly the `off` numbers on
+  every question (35/35 and 23/23 broken splits). The safety net works.
+
+| Set | Measure | Split off | Ideal split |
+|---|---|---|---|
+| tuning | hit@1 | 11/18 | 11/18 |
+| | hit@8 | 15/18 | 15/18 |
+| | multi-part: every part in top 8 | 3/4 | 3/4 |
+| | multi-part: any part in top 8 | 4/4 | 4/4 |
+| | false premise: correcting page in top 8 | 3/3 | 3/3 |
+| | unanswerable refused by gates | 10/10 | 10/10 |
+| held-out | hit@1 | 6/14 | 6/14 |
+| | hit@8 | 12/14 | 12/14 |
+| | multi-part: every part in top 8 | 1/3 | 0/3 |
+| | multi-part: any part in top 8 | 2/3 | 2/3 |
+| | false premise: correcting page in top 8 | 2/2 | 2/2 |
+| | unanswerable refused by gates | 4/4 | 4/4 |
+
+Even a correct split did not help retrieval on these sets: no change on the
+tuning set, and one multi-part question lost a part on the held-out set. In
+"How do I call Azure OpenAI deployments and create embeddings?", the
+sub-question "How do I create embeddings?" ranks a chunk of
+`providers/infinity.md` first, so that is the chunk it is guaranteed, while
+the Azure chunks, found by both the original question and the first
+sub-question, collect points twice and fill the other slots. The expected
+`embedding/supported_embedding.md` chunk that the unsplit search had at rank
+7 drops out. The sets hold only 7 multi-part questions, so this is weak
+evidence either way.
+
+Still to measure, on a machine with Ollama: the real model's splits.
+
+    python src/evaluate.py --retriever hybrid --split model
+    python src/evaluate.py --retriever hybrid --split model --file eval/heldout.jsonl
