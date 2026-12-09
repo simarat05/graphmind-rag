@@ -4,6 +4,7 @@
     python src/evaluate.py --retriever embed   # same, with embedding search
     python src/evaluate.py --retriever hybrid  # same, BM25 + embeddings merged
     python src/evaluate.py --retriever hybrid --split model   # split questions with Ollama
+    python src/evaluate.py --claims eval/claims.jsonl   # score the NLI claim checker, free
     python src/evaluate.py --llm    # full answers from the local Ollama model, free
     $env:LLM_BACKEND="claude"; python src/evaluate.py --llm   # Claude (costs API calls)
 
@@ -49,6 +50,53 @@ EVAL_FILE = Path(__file__).resolve().parents[1] / "eval" / "questions.jsonl"
 SEPARATE = ("false_premise", "multi_part")  # scored in their own sections
 
 
+def score_claims(path: Path) -> int:
+    """How well the NLI claim checker separates supported claims from the rest.
+
+    Each line pairs a claim with real chunk ids and a label: "supported",
+    "unsupported" (the chunks don't say it) or "contradicted" (they say the
+    opposite). Prints each claim's support, then how many of each label a
+    range of floors would accept. A good floor accepts the supported claims
+    and rejects the others.
+    """
+    from verify.claims import CONFLICT, FLOOR, THRESHOLD, ClaimChecker, CrossEncoderNLI
+    items = [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+    by_id = {}
+    from retrieval.bm25 import DEFAULT_CHUNK_FILES
+    for f in DEFAULT_CHUNK_FILES:
+        if f.is_file():
+            with open(f, encoding="utf-8") as fh:
+                for line in fh:
+                    c = json.loads(line)
+                    by_id[c["id"]] = c
+    checker = ClaimChecker(CrossEncoderNLI())
+    rows = []
+    for it in items:
+        chunks = [by_id[cid] for cid in it["chunks"]]
+        marks = "".join(f"[{n}]" for n in range(1, len(chunks) + 1))
+        report = checker.check(f"{it['claim']} {marks}", list(range(1, len(chunks) + 1)), chunks)
+        r = report.claims[0]
+        verdict = "conflict" if report.conflict else ("passed" if report.ok else "refused")
+        rows.append((it["label"], r.support, r.contradiction, it["claim"], verdict))
+        print(f"{it['label']:12} {verdict:8} support {r.support:.3f}  "
+              f"contradiction {r.contradiction:.3f}  {it['claim']}")
+    labels = ["supported", "unsupported", "contradicted"]
+    count = {lab: sum(r[0] == lab for r in rows) for lab in labels}
+    print(f"\nAccepted at each floor (supported should be high, the others 0):")
+    print("floor  " + "  ".join(f"{lab:>12}" for lab in labels))
+    for floor in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9):
+        acc = {lab: sum(r[0] == lab and r[1] >= floor for r in rows) for lab in labels}
+        print(f"{floor:5.1f}  " + "  ".join(f"{acc[lab]:>6}/{count[lab]:<5}" for lab in labels))
+    print("\nChecker verdicts with the current settings:")
+    for lab in labels:
+        got = [r[4] for r in rows if r[0] == lab]
+        print(f"  {lab:12} " + ", ".join(f"{v} {got.count(v)}" for v in ("passed", "refused", "conflict")))
+    flagged = sum(r[0] == "contradicted" and r[2] >= CONFLICT for r in rows)
+    print(f"\ncontradicted claims with contradiction >= {CONFLICT}: {flagged}/{count['contradicted']}")
+    print(f"current FLOOR {FLOOR}, THRESHOLD {THRESHOLD}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--llm", action="store_true", help="also generate answers with the LLM_BACKEND model")
@@ -61,7 +109,11 @@ def main() -> int:
                     help="hybrid only: results each search returns before merging")
     ap.add_argument("--split", choices=["off", "ideal", "model"], default="off",
                     help="split questions into sub-questions before searching")
+    ap.add_argument("--claims", type=Path, default=None,
+                    help="score the NLI claim checker on a claim set instead")
     args = ap.parse_args()
+    if args.claims:
+        return score_claims(args.claims)
 
     items = [json.loads(l) for l in args.file.read_text(encoding="utf-8").splitlines() if l.strip()]
     index = BM25Index.from_files()
