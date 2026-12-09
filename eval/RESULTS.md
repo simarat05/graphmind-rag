@@ -174,3 +174,52 @@ Still to measure, on a machine with Ollama: the real model's splits.
 
     python src/evaluate.py --retriever hybrid --split model
     python src/evaluate.py --retriever hybrid --split model --file eval/heldout.jsonl
+
+## Step 5: citation gate and NLI claim checker
+
+The citation gate (`check_answer`) now also refuses citations that are not
+whole numbers (they used to crash `ask()`) and cited chunks without a
+docs.litellm.ai URL. Citations can only point at the chunks the answering
+model was given.
+
+The claim checker (`src/verify/claims.py`, cross-encoder/nli-deberta-v3-small
+on the CPU) was scored with `python src/evaluate.py --claims
+eval/claims.jsonl`: 24 claims, each paired with real chunks and labelled by
+hand. 12 are supported by their chunks (11 reworded from one chunk, 1 that
+needs two chunks read together), 6 are unsupported (the chunks don't say
+them) and 6 are contradicted (the chunks say the opposite). The false claims
+exist only as test data.
+
+First version (each chunk read as whole windows; conflict when any cited
+chunk contradicts at 0.8 or more): at every floor from 0.1 to 0.8 it
+accepted 9/12 supported claims and 0/12 of the others. Two of the misses are
+sentences stated almost word for word in their chunk; the model misses them
+inside the longer passage. The two-chunk claim was supported when both were
+read together (0.96) while one chunk alone "contradicted" it at 0.80, which
+would have been reported as the docs disagreeing.
+
+Changes, from those results: chunks are also read one sentence at a time
+for support (not for contradiction, because a lone sentence often seems to
+contradict a claim the full passage supports); a conflict now needs one
+chunk on its own to support the claim; CONFLICT raised from 0.8 to 0.9.
+
+| Label | Accepted at floor 0.2 to 0.8 | Checker verdict (FLOOR 0.5) |
+|---|---|---|
+| supported | 11/12 | 11 passed, 1 refused |
+| unsupported | 0/6 | 6 refused |
+| contradicted | 0/6 | 6 refused |
+
+Highest support among the unsupported and contradicted claims: 0.18. Lowest
+support among the accepted supported claims: 0.86. FLOOR = 0.5 sits in that
+gap. No false conflicts. The remaining miss ("The x-litellm-num-retries
+request header has the highest priority for num_retries") rests on the order
+of a numbered list, which this model does not read well. 4 of the 6
+contradicted claims reach a contradiction of 0.9 or more on a whole chunk.
+
+Not yet measured: THRESHOLD (the mean over an answer's claims, 0.7), which
+needs real drafted answers (`python src/evaluate.py --llm` on a machine with
+Ollama), and conflict detection on real disagreeing docs, which the claim
+set does not contain. The claim set is small and was built from 7 chunks.
+
+Speed on the build machine (4 CPU cores, no GPU): loading the NLI model about
+4 s; checking a 5-claim answer against 5 chunks about 14 s.
