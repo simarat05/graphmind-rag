@@ -6,6 +6,16 @@
 
 Answerable questions list the source files that hold the answer ("expect").
 Unanswerable ones have expect = null and must end in "I don't know".
+Two kinds are scored on their own, so the plain answerable numbers stay
+comparable with earlier runs:
+
+- "false_premise": the question assumes something the docs say is wrong.
+  "expect" lists the page that says so. The system must not confirm the
+  premise: a correction or "I don't know" is fine, which --llm can't tell
+  apart, so read those answers yourself.
+- "multi_part": the question asks two things. "parts" holds one list of
+  expected files per part, and a question counts only when every part has
+  an expected page in the top-k.
 
 Offline it reports, for answerable questions, how often an expected page is
 in the top-k (hit@k) and how often the gates wrongly refuse; for unanswerable
@@ -28,6 +38,7 @@ from retrieval.bm25 import BM25Index  # noqa: E402
 from verify.grounding import check_question, check_retrieval  # noqa: E402
 
 EVAL_FILE = Path(__file__).resolve().parents[1] / "eval" / "questions.jsonl"
+SEPARATE = ("false_premise", "multi_part")  # scored in their own sections
 
 
 def main() -> int:
@@ -44,12 +55,14 @@ def main() -> int:
 
     rows = []
     for it in items:
-        q, expect = it["q"], it["expect"]
+        q, expect, kind = it["q"], it["expect"], it.get("kind", "")
         hits = index.search(q, args.k)
         paths = [h.chunk["source_path"] for h in hits]
         rank = next((i + 1 for i, p in enumerate(paths) if expect and p in expect), None)
         gates_ok = check_question(q, index).ok and check_retrieval(q, hits, index).ok
-        row = {"q": q, "answerable": expect is not None, "rank": rank, "gates_ok": gates_ok}
+        row = {"q": q, "kind": kind, "answerable": expect is not None, "rank": rank,
+               "gates_ok": gates_ok,
+               "all_parts": all(any(p in part for p in paths) for part in it.get("parts", []))}
         if args.llm:
             a = rag.ask(q, index, k=args.k, generate=generate)
             row["status"] = a.status
@@ -58,10 +71,13 @@ def main() -> int:
         rows.append(row)
         mark = (f"rank {rank}" if rank else "MISS  ") if expect else ("refused" if not gates_ok else "PASSED ")
         extra = f"  -> {row['status']}" if args.llm else ""
-        print(f"{'A' if expect else 'U'} {mark:8} gates={'ok' if gates_ok else 'idk'}{extra}  {q}")
+        tag = {"false_premise": "F", "multi_part": "M"}.get(kind, "A" if expect else "U")
+        print(f"{tag} {mark:8} gates={'ok' if gates_ok else 'idk'}{extra}  {q}")
 
-    ans = [r for r in rows if r["answerable"]]
+    ans = [r for r in rows if r["answerable"] and r["kind"] not in SEPARATE]
     una = [r for r in rows if not r["answerable"]]
+    fp = [r for r in rows if r["kind"] == "false_premise"]
+    mp = [r for r in rows if r["kind"] == "multi_part"]
     pct = lambda n, d: f"{n}/{d} ({n / d:.0%})" if d else "n/a"
     print("\nAnswerable questions:", len(ans))
     print(f"  hit@1: {pct(sum(r['rank'] == 1 for r in ans), len(ans))}")
@@ -73,6 +89,19 @@ def main() -> int:
         print(f"  answered 'I don't know' end to end: {pct(sum(r['status'] == 'unknown' for r in una), len(una))}")
         print(f"Answerable answered: {pct(sum(r['status'] == 'answered' for r in ans), len(ans))}")
         print(f"  citing an expected page: {pct(sum(r['cited_expected'] for r in ans), len(ans))}")
+    if fp:
+        print("False-premise questions:", len(fp))
+        print(f"  correcting page in top-{args.k}: {pct(sum(r['rank'] is not None for r in fp), len(fp))}")
+        print(f"  refused by gates: {pct(sum(not r['gates_ok'] for r in fp), len(fp))}")
+        if args.llm:
+            print(f"  answered (read these yourself): {pct(sum(r['status'] == 'answered' for r in fp), len(fp))}")
+    if mp:
+        print("Multi-part questions:", len(mp))
+        print(f"  every part in top-{args.k}: {pct(sum(r['all_parts'] for r in mp), len(mp))}")
+        print(f"  any part in top-{args.k}: {pct(sum(r['rank'] is not None for r in mp), len(mp))}")
+        print(f"  wrongly refused by gates: {pct(sum(not r['gates_ok'] for r in mp), len(mp))}")
+        if args.llm:
+            print(f"  answered: {pct(sum(r['status'] == 'answered' for r in mp), len(mp))}")
     return 0
 
 
