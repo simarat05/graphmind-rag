@@ -52,6 +52,19 @@ python src/retrieval/embeddings.py "redis caching"            # search by meanin
 python src/retrieval/embeddings.py --rebuild "redis caching"  # re-embed everything first
 ```
 
+### Hybrid search
+
+`src/retrieval/hybrid.py` asks both searches for their top 20 chunks and
+merges them with reciprocal rank fusion: each chunk earns points for its rank
+in each list it appears in, so chunks both searches found rise to the top.
+BM25 is better when a question names an exact parameter, embeddings when it
+is worded plainly, and the merge keeps the strengths of both (measured in
+`eval/RESULTS.md`). Answers use the hybrid search.
+
+```powershell
+python src/retrieval/hybrid.py "redis caching"
+```
+
 ## Ask questions
 
 Answers come from a local model through [Ollama](https://ollama.com) by
@@ -86,7 +99,8 @@ How a question is handled (`src/rag.py`):
 1. `verify.check_question`: exact names in the question (snake_case
    parameters, ENV_VARS, `--flags`, `x-` headers, backticked terms) must occur
    in the docs. A made-up parameter gets "I don't know" with no model call.
-2. `retrieval.bm25`: keyword search over docs and release-note chunks.
+2. `retrieval.hybrid`: BM25 keyword search and embedding search over docs
+   and release-note chunks, merged into one ranking.
 3. `verify.check_retrieval`: the top chunks must cover the question's rare
    terms, or the answer is "I don't know".
 4. The model answers from the numbered chunks only, as JSON with `status`,
@@ -102,6 +116,7 @@ Answers end with a list of the docs URLs they cite.
 python src/evaluate.py                              # retrieval and gates only, free
 python src/evaluate.py --file eval/heldout.jsonl    # same, on the held-out set
 python src/evaluate.py --retriever embed             # score embedding search instead of BM25
+python src/evaluate.py --retriever hybrid            # score the merged search
 python src/evaluate.py --llm                        # full answers, uses LLM_BACKEND (default: local Ollama)
 ```
 
