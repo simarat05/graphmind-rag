@@ -1,6 +1,7 @@
 """Score the pipeline on eval/questions.jsonl.
 
     python src/evaluate.py          # retrieval + gates only, free, offline
+    python src/evaluate.py --retriever embed   # same, with embedding search
     python src/evaluate.py --llm    # full answers from the local Ollama model, free
     $env:LLM_BACKEND="claude"; python src/evaluate.py --llm   # Claude (costs API calls)
 
@@ -47,16 +48,24 @@ def main() -> int:
     ap.add_argument("-k", type=int, default=rag.TOP_K)
     ap.add_argument("--file", type=Path, default=EVAL_FILE,
                     help="question set to score (default: %(default)s)")
+    ap.add_argument("--retriever", choices=["bm25", "embed"], default="bm25",
+                    help="which search to score (--llm answers still use bm25)")
     args = ap.parse_args()
 
     items = [json.loads(l) for l in args.file.read_text(encoding="utf-8").splitlines() if l.strip()]
     index = BM25Index.from_files()
+    if args.retriever == "embed":
+        from retrieval.embeddings import EmbeddingIndex
+        search = EmbeddingIndex.from_files().search
+    else:
+        search = index.search
+    print(f"retriever: {args.retriever}")
     generate = rag.make_generate() if args.llm else None  # follows LLM_BACKEND
 
     rows = []
     for it in items:
         q, expect, kind = it["q"], it["expect"], it.get("kind", "")
-        hits = index.search(q, args.k)
+        hits = search(q, args.k)
         paths = [h.chunk["source_path"] for h in hits]
         rank = next((i + 1 for i, p in enumerate(paths) if expect and p in expect), None)
         gates_ok = check_question(q, index).ok and check_retrieval(q, hits, index).ok
