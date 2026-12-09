@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import rag
 from docs_samples import DOC_CHUNKS, RETRIES
-from retrieval.bm25 import BM25Index
+from retrieval.bm25 import BM25Index, Hit
 
 INDEX = BM25Index(DOC_CHUNKS)
 QUESTION = "How do I set num_retries?"
@@ -53,3 +53,20 @@ def test_model_unknown_and_refusal_become_idk():
     for client in (FakeClient({"status": "unknown", "citations": [], "answer": ""}),
                    FakeClient({}, stop_reason="refusal")):
         assert rag.ask(QUESTION, INDEX, client).status == "unknown"
+
+
+def test_ask_uses_the_search_it_is_given():
+    # The given search is called instead of BM25, with the question and k,
+    # and its hits become the numbered sources.
+    from docs_samples import REDIS
+    calls = []
+
+    def search(question, k):
+        calls.append((question, k))
+        return [Hit(1.0, REDIS)]
+
+    answer = "Set either `REDIS_URL` or the `REDIS_HOST` in your os environment, to enable caching [1]."
+    client = FakeClient({"status": "answered", "citations": [1], "answer": answer})
+    a = rag.ask("How do I enable redis caching?", INDEX, client, search=search)
+    assert calls == [("How do I enable redis caching?", rag.TOP_K)]
+    assert a.status == "answered" and a.sources == [(1, REDIS)]

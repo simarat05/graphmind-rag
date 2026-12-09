@@ -3,8 +3,8 @@
     python src/rag.py "How do I set num_retries on the router?"
     python src/rag.py            # interactive
 
-Flow: check_question -> BM25 search -> check_retrieval -> model (JSON answer
-with numbered citations) -> check_answer. Any failed gate returns
+Flow: check_question -> hybrid search (BM25 + embeddings, merged) ->
+check_retrieval -> model (JSON answer with numbered citations) -> check_answer. Any failed gate returns
 "I don't know" with the reason, never a guess.
 
 The model is a local one through Ollama at http://localhost:11434 by default
@@ -28,7 +28,7 @@ from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from retrieval.bm25 import BM25Index  # noqa: E402
+from retrieval.bm25 import BM25Index, Hit  # noqa: E402
 from verify.grounding import check_answer, check_question, check_retrieval  # noqa: E402
 
 MODEL = "claude-opus-5-5"
@@ -39,6 +39,8 @@ TOP_K = 8
 
 # A generate function takes (question, chunks) and returns the JSON answer dict.
 Generate = Callable[[str, list[dict]], dict]
+# A search function takes (question, k) and returns ranked hits.
+Search = Callable[[str, int], list[Hit]]
 IDK = "I don't know. The LiteLLM docs don't cover this."
 
 SYSTEM = """You answer questions about LiteLLM using only the documentation excerpts in the user message.
@@ -152,12 +154,18 @@ def make_generate(backend: str | None = None) -> Generate:
 
 
 def ask(question: str, index: BM25Index, client=None, k: int = TOP_K,
-        generate: Generate | None = None) -> Answer:
+        generate: Generate | None = None, search: Search | None = None) -> Answer:
+    """Answer from the docs or say "I don't know".
+
+    `index` is the BM25 index the gates use for their vocabulary. `search`
+    finds the chunks; it defaults to BM25 alone, and main() passes the
+    hybrid search.
+    """
     verdict = check_question(question, index)
     if not verdict.ok:
         return idk(verdict.reasons)
 
-    hits = index.search(question, k)
+    hits = (search or index.search)(question, k)
     verdict = check_retrieval(question, hits, index)
     if not verdict.ok:
         return idk(verdict.reasons)
@@ -177,15 +185,23 @@ def ask(question: str, index: BM25Index, client=None, k: int = TOP_K,
                   sources=[(n, chunks[n - 1]) for n in citations])
 
 
+def make_search(index: BM25Index) -> Search:
+    """Hybrid search over the same chunks as `index` (embeds them on first use)."""
+    from retrieval.embeddings import EmbeddingIndex
+    from retrieval.hybrid import HybridSearch
+    return HybridSearch(index, EmbeddingIndex.from_files()).search
+
+
 def main() -> int:
     index = BM25Index.from_files()
+    search = make_search(index)
     backend = (os.environ.get("LLM_BACKEND") or DEFAULT_BACKEND).lower()
     generate = make_generate(backend)
     questions = sys.argv[1:] or iter(lambda: input("\nQuestion (blank to quit): ").strip(), "")
     if backend == "ollama":
         for q in questions:
             try:
-                print(ask(q, index, generate=generate).render())
+                print(ask(q, index, generate=generate, search=search).render())
             except urllib.error.HTTPError as e:
                 model = os.environ.get("OLLAMA_MODEL") or OLLAMA_DEFAULT_MODEL
                 hint = f" Run `ollama pull {model}`." if e.code == 404 else ""
@@ -199,7 +215,7 @@ def main() -> int:
     import anthropic
     for q in questions:
         try:
-            print(ask(q, index, generate=generate).render())
+            print(ask(q, index, generate=generate, search=search).render())
         except anthropic.AuthenticationError:
             print("Claude rejected the credentials. Run `ant auth login` or set ANTHROPIC_API_KEY.")
             return 1

@@ -50,7 +50,7 @@ def main() -> int:
     ap.add_argument("--file", type=Path, default=EVAL_FILE,
                     help="question set to score (default: %(default)s)")
     ap.add_argument("--retriever", choices=["bm25", "embed", "hybrid"], default="bm25",
-                    help="which search to score (--llm answers still use bm25)")
+                    help="which search to score; --llm answers use the same one")
     ap.add_argument("--depth", type=int, default=None,
                     help="hybrid only: results each search returns before merging")
     args = ap.parse_args()
@@ -80,7 +80,7 @@ def main() -> int:
                "gates_ok": gates_ok,
                "all_parts": all(any(p in part for p in paths) for part in it.get("parts", []))}
         if args.llm:
-            a = rag.ask(q, index, k=args.k, generate=generate)
+            a = rag.ask(q, index, k=args.k, generate=generate, search=search)
             row["status"] = a.status
             row["cited_expected"] = bool(expect) and any(s["source_path"] in expect for _, s in a.sources)
             row["reasons"] = a.reasons
