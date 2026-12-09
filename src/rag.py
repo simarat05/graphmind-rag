@@ -3,9 +3,12 @@
     python src/rag.py "How do I set num_retries on the router?"
     python src/rag.py            # interactive
 
-Flow: check_question -> hybrid search (BM25 + embeddings, merged) ->
-check_retrieval -> model (JSON answer with numbered citations) -> check_answer. Any failed gate returns
-"I don't know" with the reason, never a guess.
+Flow: check_question -> split the question into sub-questions (local model;
+fallback: the original question alone) -> hybrid search (BM25 + embeddings)
+for the question and each sub-question, merged into at most 8 chunks ->
+check_retrieval -> model (JSON answer with numbered citations) ->
+check_answer. Any failed gate returns "I don't know" with the reason, never a
+guess. SPLIT_QUESTIONS=off turns splitting off.
 
 The model is a local one through Ollama at http://localhost:11434 by default
 (OLLAMA_MODEL picks the model, default llama3.2:3b), so a plain run is free
@@ -28,17 +31,20 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from local_model import OLLAMA_DEFAULT_MODEL, OLLAMA_URL, ollama_model, post_json  # noqa: E402
-from retrieval.bm25 import BM25Index, Hit  # noqa: E402
+from retrieval.bm25 import BM25Index  # noqa: E402
+from retrieval.graph import CONTEXT_CHUNKS, RankedLists, build_context  # noqa: E402
+from retrieval.hybrid import SingleSearch  # noqa: E402
+from retrieval.splitter import Split, split_question, splitting_enabled  # noqa: E402
 from verify.grounding import check_answer, check_question, check_retrieval  # noqa: E402
 
 MODEL = "claude-opus-5-5"
 DEFAULT_BACKEND = "ollama"  # local and free; LLM_BACKEND=claude opts in to the paid API
-TOP_K = 8
+TOP_K = CONTEXT_CHUNKS
 
 # A generate function takes (question, chunks) and returns the JSON answer dict.
 Generate = Callable[[str, list[dict]], dict]
-# A search function takes (question, k) and returns ranked hits.
-Search = Callable[[str, int], list[Hit]]
+# A splitter takes the question and returns its sub-questions.
+Splitter = Callable[[str], Split]
 IDK = "I don't know. The LiteLLM docs don't cover this."
 
 SYSTEM = """You answer questions about LiteLLM using only the documentation excerpts in the user message.
@@ -68,6 +74,10 @@ class Answer:
     text: str
     sources: list[dict] = field(default_factory=list)   # cited chunks, in citation order
     reasons: list[str] = field(default_factory=list)    # why it is "unknown"
+    chunks: list[dict] = field(default_factory=list)    # every chunk the model was given
+    sub_questions: list[str] = field(default_factory=list)
+    split_note: str | None = None    # why the split was not used, if it was broken
+    graph: dict | None = None        # question -> sub-questions -> chunks, for the UI
 
     def render(self) -> str:
         if self.status != "answered":
@@ -145,54 +155,70 @@ def make_generate(backend: str | None = None) -> Generate:
 
 
 def ask(question: str, index: BM25Index, client=None, k: int = TOP_K,
-        generate: Generate | None = None, search: Search | None = None) -> Answer:
+        generate: Generate | None = None, retriever: RankedLists | None = None,
+        splitter: Splitter | None = None) -> Answer:
     """Answer from the docs or say "I don't know".
 
-    `index` is the BM25 index the gates use for their vocabulary. `search`
-    finds the chunks; it defaults to BM25 alone, and main() passes the
-    hybrid search.
+    `index` is the BM25 index the gates use for their vocabulary.
+    `retriever` finds the chunks; it defaults to BM25 alone, and main()
+    passes the hybrid search. `splitter` splits the question; with None the
+    question is not split.
     """
     verdict = check_question(question, index)
     if not verdict.ok:
         return idk(verdict.reasons)
 
-    hits = (search or index.search)(question, k)
-    verdict = check_retrieval(question, hits, index)
-    if not verdict.ok:
-        return idk(verdict.reasons)
+    split = splitter(question) if splitter else Split(question)
+    ctx = build_context(question, split.sub_questions, retriever or SingleSearch(index), k)
+    chunks = [h.chunk for h in ctx.hits]
+    trace = {"chunks": chunks, "sub_questions": ctx.sub_questions,
+             "split_note": split.fallback_reason, "graph": ctx.graph.to_dict()}
 
-    chunks = [h.chunk for h in hits]
+    # The coverage gate checks the original question against the final chunks.
+    verdict = check_retrieval(question, ctx.hits, index)
+    if not verdict.ok:
+        return Answer("unknown", IDK, reasons=verdict.reasons, **trace)
+
     if generate is None:
         generate = partial(call_claude, client) if client is not None else make_generate()
     reply = generate(question, chunks)
 
     if reply.get("status") != "answered":
-        return idk([reply.get("_reason") or "the retrieved docs don't answer this"])
+        return Answer("unknown", IDK, reasons=[reply.get("_reason") or "the retrieved docs don't answer this"],
+                      **trace)
     citations = sorted(set(reply.get("citations", [])))
+    # Citations can only point at the chunks the model was given (`chunks`).
     verdict = check_answer(reply["answer"], citations, chunks)
     if not verdict.ok:
-        return idk(["the draft answer failed verification: " + "; ".join(verdict.reasons)])
+        return Answer("unknown", IDK, reasons=["the draft answer failed verification: "
+                                               + "; ".join(verdict.reasons)], **trace)
     return Answer("answered", reply["answer"].strip(),
-                  sources=[(n, chunks[n - 1]) for n in citations])
+                  sources=[(n, chunks[n - 1]) for n in citations], **trace)
 
 
-def make_search(index: BM25Index) -> Search:
+def make_retriever(index: BM25Index) -> RankedLists:
     """Hybrid search over the same chunks as `index` (embeds them on first use)."""
     from retrieval.embeddings import EmbeddingIndex
     from retrieval.hybrid import HybridSearch
-    return HybridSearch(index, EmbeddingIndex.from_files()).search
+    return HybridSearch(index, EmbeddingIndex.from_files())
+
+
+def make_splitter() -> Splitter | None:
+    """The local-model splitter, or None when SPLIT_QUESTIONS=off."""
+    return split_question if splitting_enabled() else None
 
 
 def main() -> int:
     index = BM25Index.from_files()
-    search = make_search(index)
+    retriever = make_retriever(index)
+    splitter = make_splitter()
     backend = (os.environ.get("LLM_BACKEND") or DEFAULT_BACKEND).lower()
     generate = make_generate(backend)
     questions = sys.argv[1:] or iter(lambda: input("\nQuestion (blank to quit): ").strip(), "")
     if backend == "ollama":
         for q in questions:
             try:
-                print(ask(q, index, generate=generate, search=search).render())
+                print(ask(q, index, generate=generate, retriever=retriever, splitter=splitter).render())
             except urllib.error.HTTPError as e:
                 model = ollama_model()
                 hint = f" Run `ollama pull {model}`." if e.code == 404 else ""
@@ -206,7 +232,7 @@ def main() -> int:
     import anthropic
     for q in questions:
         try:
-            print(ask(q, index, generate=generate, search=search).render())
+            print(ask(q, index, generate=generate, retriever=retriever, splitter=splitter).render())
         except anthropic.AuthenticationError:
             print("Claude rejected the credentials. Run `ant auth login` or set ANTHROPIC_API_KEY.")
             return 1

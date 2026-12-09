@@ -55,18 +55,60 @@ def test_model_unknown_and_refusal_become_idk():
         assert rag.ask(QUESTION, INDEX, client).status == "unknown"
 
 
-def test_ask_uses_the_search_it_is_given():
-    # The given search is called instead of BM25, with the question and k,
-    # and its hits become the numbered sources.
+class FakeRetriever:
+    """Stands in for the hybrid search: fixed hits per query, and records queries."""
+
+    def __init__(self, hits_by_query: dict[str, list[dict]]):
+        self.hits_by_query = hits_by_query
+        self.asked = []
+
+    def ranked_lists(self, query):
+        self.asked.append(query)
+        return [[Hit(1.0, c) for c in self.hits_by_query.get(query, [])]]
+
+
+REDIS_ANSWER = "Set either `REDIS_URL` or the `REDIS_HOST` in your os environment, to enable caching [1]."
+
+
+def test_ask_uses_the_retriever_it_is_given():
+    # The given retriever is asked instead of BM25, and its hits become the sources.
     from docs_samples import REDIS
+    retriever = FakeRetriever({"How do I enable redis caching?": [REDIS]})
+    client = FakeClient({"status": "answered", "citations": [1], "answer": REDIS_ANSWER})
+    a = rag.ask("How do I enable redis caching?", INDEX, client, retriever=retriever)
+    assert retriever.asked == ["How do I enable redis caching?"]
+    assert a.status == "answered" and a.sources == [(1, REDIS)] and a.chunks == [REDIS]
+    assert a.sub_questions == [] and a.graph["nodes"][0]["kind"] == "question"
+
+
+def test_sub_questions_are_searched_and_shown_in_the_graph():
+    from docs_samples import FALLBACKS, REDIS
+    from retrieval.splitter import Split
+    q = "How do I enable redis caching and configure fallbacks?"
+    subs = ["How do I enable redis caching?", "How do I configure fallbacks?"]
+    retriever = FakeRetriever({q: [REDIS], subs[0]: [REDIS], subs[1]: [FALLBACKS]})
+    client = FakeClient({"status": "answered", "citations": [1], "answer": REDIS_ANSWER})
+    a = rag.ask(q, INDEX, client, retriever=retriever, splitter=lambda question: Split(question, subs))
+    assert retriever.asked == [q, *subs]
+    assert a.status == "answered" and a.sub_questions == subs
+    assert {c["id"] for c in a.chunks} == {REDIS["id"], FALLBACKS["id"]}
+    assert [n["label"] for n in a.graph["nodes"] if n["kind"] == "sub_question"] == subs
+
+
+def test_broken_split_still_answers_from_the_original_question():
+    from docs_samples import REDIS
+    from retrieval.splitter import Split
+    q = "How do I enable redis caching?"
+    retriever = FakeRetriever({q: [REDIS]})
+    client = FakeClient({"status": "answered", "citations": [1], "answer": REDIS_ANSWER})
+    broken = lambda question: Split(question, fallback_reason="the splitter did not return valid JSON")
+    a = rag.ask(q, INDEX, client, retriever=retriever, splitter=broken)
+    assert a.status == "answered" and retriever.asked == [q]
+    assert a.split_note == "the splitter did not return valid JSON"
+
+
+def test_fake_parameter_is_refused_before_any_split():
     calls = []
-
-    def search(question, k):
-        calls.append((question, k))
-        return [Hit(1.0, REDIS)]
-
-    answer = "Set either `REDIS_URL` or the `REDIS_HOST` in your os environment, to enable caching [1]."
-    client = FakeClient({"status": "answered", "citations": [1], "answer": answer})
-    a = rag.ask("How do I enable redis caching?", INDEX, client, search=search)
-    assert calls == [("How do I enable redis caching?", rag.TOP_K)]
-    assert a.status == "answered" and a.sources == [(1, REDIS)]
+    a = rag.ask("What does `retry_jitter_factor` do?", INDEX, FakeClient({}),
+                splitter=lambda question: calls.append(question))
+    assert a.status == "unknown" and calls == []

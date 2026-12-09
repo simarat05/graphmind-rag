@@ -57,22 +57,22 @@ def main() -> int:
 
     items = [json.loads(l) for l in args.file.read_text(encoding="utf-8").splitlines() if l.strip()]
     index = BM25Index.from_files()
+    from retrieval.hybrid import DEPTH, HybridSearch, SingleSearch
     if args.retriever == "embed":
         from retrieval.embeddings import EmbeddingIndex
-        search = EmbeddingIndex.from_files().search
+        retriever = SingleSearch(EmbeddingIndex.from_files())
     elif args.retriever == "hybrid":
         from retrieval.embeddings import EmbeddingIndex
-        from retrieval.hybrid import DEPTH, HybridSearch
-        search = HybridSearch(index, EmbeddingIndex.from_files(), args.depth or DEPTH).search
+        retriever = HybridSearch(index, EmbeddingIndex.from_files(), args.depth or DEPTH)
     else:
-        search = index.search
+        retriever = SingleSearch(index)
     print(f"retriever: {args.retriever}" + (f" (depth {args.depth})" if args.depth else ""))
     generate = rag.make_generate() if args.llm else None  # follows LLM_BACKEND
 
     rows = []
     for it in items:
         q, expect, kind = it["q"], it["expect"], it.get("kind", "")
-        hits = search(q, args.k)
+        hits = retriever.search(q, args.k)
         paths = [h.chunk["source_path"] for h in hits]
         rank = next((i + 1 for i, p in enumerate(paths) if expect and p in expect), None)
         gates_ok = check_question(q, index).ok and check_retrieval(q, hits, index).ok
@@ -80,7 +80,7 @@ def main() -> int:
                "gates_ok": gates_ok,
                "all_parts": all(any(p in part for p in paths) for part in it.get("parts", []))}
         if args.llm:
-            a = rag.ask(q, index, k=args.k, generate=generate, search=search)
+            a = rag.ask(q, index, k=args.k, generate=generate, retriever=retriever)
             row["status"] = a.status
             row["cited_expected"] = bool(expect) and any(s["source_path"] in expect for _, s in a.sources)
             row["reasons"] = a.reasons
