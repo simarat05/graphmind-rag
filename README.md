@@ -193,6 +193,7 @@ python src/evaluate.py --retriever hybrid            # score the merged search
 python src/evaluate.py --retriever hybrid --split model   # with the local model's splits
 python src/evaluate.py --retriever hybrid --split ideal   # with hand-written splits
 python src/evaluate.py --claims eval/claims.jsonl   # score the NLI claim checker
+python src/evaluate.py --retriever hybrid --relevance   # would a relevance check catch more?
 python src/evaluate.py --llm                        # full answers, uses LLM_BACKEND (default: local Ollama)
 ```
 
